@@ -89,9 +89,9 @@ static uint64_t spatial_dispatches(ncnn::Layer* op, const char* name, const ncnn
     if (subgroup)
     {
         const int count = groupnorm ? groups : c;
-        const int x = (count - 1) / op->vkdev->info.max_workgroup_count_y() + 1;
-        const int y = (count - 1) / x + 1;
-        return total + uint64_t(x) * y;
+        // The pinned upstream uses one logical group per channel/group.
+        // VkCompute tiles the logical grid at device limits, without padding it.
+        return total + uint64_t(count);
     }
     int reduced = (size + 3) / 4;
     total += workgroups(p.first, reduced, 1, c);
