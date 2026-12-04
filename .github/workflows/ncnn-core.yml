@@ -49,9 +49,15 @@ jobs:
       - name: Check direct FP32 and BF16 Softplus ISA paths
         run: python3 model-tests/ncnn-core/run_x86_softplus.py --source .ci-src/ncnn --build-dir build/ncnn-core/softplus-isa --cxx ${{ matrix.cxx }} --require scalar,sse2,avx,avx-fma,avx2 --expect-revision ${{ steps.pins.outputs.ncnn }}
       - name: Compile CPU, layout, norm, ReLU, Sigmoid, TanH, ELU, Swish, HardSigmoid, HardSwish, SELU, ShuffleChannel and convolution tests
-        run: cmake --build build/ncnn-core --parallel 2 --target test_net_custom_allocator test_net_storage_featmask test_padding_int8_negative test_padding test_reduction_fp32_accum_reference test_reduction_logsumexp test_reduction test_cumulativesum test_absval test_bnll test_dropout test_erf test_exp test_gelu test_log test_mish test_power test_shrink test_softplus test_threshold test_cpu test_convolution_int8_smoke test_convolution_3a test_convolution_oom test_net test_layernorm test_rmsnorm test_groupnorm test_instancenorm test_unaryop test_relu test_sigmoid test_tanh test_elu test_swish test_hardsigmoid test_hardswish test_selu test_shufflechannel test_convolutiondepthwise_5x5_smoke test_packing test_convolutiondepthwise_int8_smoke
+        run: cmake --build build/ncnn-core --parallel 2 --target test_net_custom_allocator test_net_storage_featmask test_padding_int8_negative test_padding test_reduction_fp32_accum_reference test_reduction_logsumexp test_reduction test_cumulativesum test_absval test_bnll test_dropout test_erf test_exp test_gelu test_log test_mish test_power test_shrink test_softplus test_swiglu test_threshold test_cpu test_convolution_int8_smoke test_convolution_3a test_convolution_oom test_net test_layernorm test_rmsnorm test_groupnorm test_interp test_pooling test_instancenorm test_unaryop test_relu test_sigmoid test_tanh test_elu test_celu test_gridsample test_swish test_hardsigmoid test_hardswish test_selu test_shufflechannel test_convolutiondepthwise_5x5_smoke test_packing test_convolutiondepthwise_int8_smoke
       - name: Run CPU regressions including BF16 storage packing
-        run: ctest --test-dir build/ncnn-core --output-on-failure --no-tests=error --timeout 300 -R '^test_(net_custom_allocator|net_storage_featmask|padding_int8_negative|padding|reduction_fp32_accum_reference|reduction_logsumexp|reduction|cumulativesum|absval|bnll|dropout|erf|exp|gelu|log|mish|power|shrink|softplus|threshold|cpu|convolution_int8_smoke|convolution_3a|convolution_oom|net|layernorm|rmsnorm|groupnorm|instancenorm|unaryop|relu|sigmoid|tanh|elu|swish|hardsigmoid|hardswish|selu|shufflechannel|convolutiondepthwise_5x5_smoke|packing|convolutiondepthwise_int8_smoke)$'
+        run: ctest --test-dir build/ncnn-core --output-on-failure --no-tests=error --timeout 300 -R '^test_(net_custom_allocator|net_storage_featmask|padding_int8_negative|padding|reduction_fp32_accum_reference|reduction_logsumexp|reduction|cumulativesum|absval|bnll|dropout|erf|exp|gelu|log|mish|power|shrink|softplus|swiglu|threshold|cpu|convolution_int8_smoke|convolution_3a|convolution_oom|net|layernorm|rmsnorm|groupnorm|interp|pooling|instancenorm|unaryop|relu|sigmoid|tanh|elu|celu|gridsample|swish|hardsigmoid|hardswish|selu|shufflechannel|convolutiondepthwise_5x5_smoke|packing|convolutiondepthwise_int8_smoke)$'
+      - name: Exercise x86 runtime dispatch for quantized GEMM, convolution, cast and inner product
+        if: matrix.cc == 'gcc' && matrix.openmp == 'OFF'
+        run: |
+          cmake -S .ci-src/ncnn -B build/ncnn-x86-dispatch -DCMAKE_BUILD_TYPE=Release -DNCNN_BUILD_TESTS=ON -DNCNN_BUILD_TOOLS=OFF -DNCNN_BUILD_EXAMPLES=OFF -DNCNN_BUILD_BENCHMARK=OFF -DNCNN_VULKAN=OFF -DNCNN_RUNTIME_CPU=ON -DNCNN_OPENMP=OFF -DNCNN_INT8=ON -DNCNN_BF16=ON
+          cmake --build build/ncnn-x86-dispatch --parallel 2 --target test_gemm_block_quant test_gemm_nt_int8 test_convolution_3a test_innerproduct test_cast test_mat_pixel_drawing
+          ctest --test-dir build/ncnn-x86-dispatch --output-on-failure --no-tests=error --timeout 300 -R '^test_(gemm_block_quant|gemm_nt_int8|convolution_3a|innerproduct|cast|mat_pixel_drawing)$'
       - name: Prove LogSumExp companion detects previous CPU implementation
         if: matrix.cc == 'gcc' && matrix.openmp == 'ON'
         run: |
@@ -179,7 +185,7 @@ jobs:
           git -C .ci-src/ncnn submodule status > build/ncnn-vulkan/submodules.txt
           cmake -S model-tests/ncnn-core -B build/ncnn-vulkan -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DAGENT_NCNN_SOURCE_DIR="$PWD/.ci-src/ncnn" -DAGENT_NCNN_VULKAN_TESTS=ON -DNCNN_SIMPLEVK=ON -DNCNN_SYSTEM_GLSLANG=OFF -DNCNN_OPENMP=OFF -DNCNN_SIMPLEOMP=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
       - name: Compile strict Vulkan and upstream operator regressions
-        run: cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage test_vulkan_interp_coordinates test_vulkan_priorbox test_vulkan_stability test_convolution_int8_smoke test_memorydata test_layernorm test_rmsnorm test_groupnorm test_instancenorm test_unaryop test_net
+        run: cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage test_vulkan_interp_coordinates test_vulkan_priorbox test_vulkan_stability test_priorbox test_softmax test_swiglu test_convolution1d test_convolutiondepthwise1d test_deconvolution1d test_convolution3d test_rotaryembed test_reduction test_convolution_int8_smoke test_memorydata test_layernorm test_rmsnorm test_groupnorm test_instancenorm test_unaryop test_net
       - name: Require INT8 StorageBuffer SPIR-V compilation
         run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 120 -R '^test_vulkan_int8_storage$'
       - name: Verify a missing Vulkan device fails instead of skipping
@@ -277,8 +283,11 @@ jobs:
         run: |
           ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error -R '^test_vulkan_priorbox$' | tee build/ncnn-vulkan/priorbox-current.txt
           git -C .ci-src/ncnn fetch --no-tags --depth=1 origin 45cfde20a5acc711a86a8ddde34941b9634fc0a6
-          shader=src/layer/vulkan/shader/priorbox.comp
-          git -C .ci-src/ncnn show "45cfde20a5acc711a86a8ddde34941b9634fc0a6:$shader" > ".ci-src/ncnn/$shader"
+          # The new shader adds a specialization constant before the shape
+          # constants. Use the historical host/shader pair so this remains a
+          # numerical overflow check, not a host/shader ABI mismatch.
+          pair=(src/layer/vulkan/priorbox_vulkan.cpp src/layer/vulkan/shader/priorbox.comp)
+          git -C .ci-src/ncnn restore --source=45cfde20a5acc711a86a8ddde34941b9634fc0a6 -- "${pair[@]}"
           cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_priorbox
           set +e
           build/ncnn-vulkan/test_vulkan_priorbox > build/ncnn-vulkan/priorbox-old.txt 2>&1
@@ -287,14 +296,14 @@ jobs:
           cat build/ncnn-vulkan/priorbox-old.txt
           test "$result" = 2
           grep -F NUMERICAL_MISMATCH build/ncnn-vulkan/priorbox-old.txt
-          git -C .ci-src/ncnn restore --source=HEAD -- "$shader"
+          git -C .ci-src/ncnn restore --source=HEAD -- "${pair[@]}"
           git -C .ci-src/ncnn diff --exit-code
           cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_priorbox
           ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error -R '^test_vulkan_priorbox$' | tee build/ncnn-vulkan/priorbox-restored.txt
       - name: Require submitted Vulkan work with subgroup on and off
         run: ctest --test-dir build/ncnn-vulkan --verbose --timeout 600 -R '^test_vulkan_(required|matrix_required)$' | tee build/ncnn-vulkan/required-vulkan.txt
-      - name: Run upstream norms, layout, MemoryData and bounded INT8 convolution cases
-        run: ctest --test-dir build/ncnn-vulkan --verbose --timeout 600 -R '^test_(layernorm|rmsnorm|groupnorm|instancenorm|unaryop|net|memorydata|convolution_int8_smoke)$' | tee build/ncnn-vulkan/upstream-tests.txt
+      - name: Run upstream PriorBox, Softmax, Conv3D and existing operator regressions
+        run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 600 -R '^test_(layernorm|rmsnorm|groupnorm|instancenorm|unaryop|net|memorydata|convolution_int8_smoke|priorbox|softmax|swiglu|convolution1d|convolutiondepthwise1d|deconvolution1d|convolution3d|rotaryembed|reduction)$' | tee build/ncnn-vulkan/upstream-tests.txt
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
@@ -341,10 +350,14 @@ jobs:
           fi
       - name: Compile and require current kernel numerical regression
         run: |
-          cmake --build build/ncnn-arm --parallel 2 --target test_arm_fp16_depthwise test_cumulativesum test_net test_net_custom_allocator test_net_storage_featmask test_padding
+          cmake --build build/ncnn-arm --parallel 2 --target test_arm_fp16_depthwise test_cumulativesum test_softmax test_swiglu test_net test_net_custom_allocator test_net_storage_featmask test_padding
           ctest --test-dir build/ncnn-arm --verbose --no-tests=error -R '^test_arm_fp16_depthwise$' | tee build/ncnn-arm/current.txt
       - name: Run ARM NEON CumulativeSum axes and tail regressions
         run: ctest --test-dir build/ncnn-arm --verbose --no-tests=error --timeout 300 -R '^test_cumulativesum$' | tee build/ncnn-arm/cumulativesum.txt
+      - name: Run ARM FP16 Softmax regression
+        run: ctest --test-dir build/ncnn-arm --verbose --no-tests=error --timeout 300 -R '^test_softmax$' | tee build/ncnn-arm/softmax.txt
+      - name: Run ARM SwiGLU operator regression
+        run: ctest --test-dir build/ncnn-arm --verbose --no-tests=error --timeout 300 -R '^test_swiglu$' | tee build/ncnn-arm/swiglu.txt
       - name: Require ARM Net storage consistency and padding regressions
         run: ctest --test-dir build/ncnn-arm --verbose --no-tests=error --timeout 300 -R '^test_(net|net_custom_allocator|net_storage_featmask|padding)$' | tee build/ncnn-arm/storage-padding.txt
       - name: Diagnose an unexpected ARM runtime failure
