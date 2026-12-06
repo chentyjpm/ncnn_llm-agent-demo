@@ -14,7 +14,7 @@
   },
   "ncnn": {
     "repository": "Tencent/ncnn",
-    "commit": "b764ebb660a108562bd2754911c0b76a607ac91b"
+    "commit": "f8cd618ea92cf9247196b7383687491ac6e84b81"
   },
   "json": {
     "repository": "nlohmann/json",
