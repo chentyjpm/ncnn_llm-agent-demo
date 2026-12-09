@@ -185,7 +185,7 @@ jobs:
           git -C .ci-src/ncnn submodule status > build/ncnn-vulkan/submodules.txt
           cmake -S model-tests/ncnn-core -B build/ncnn-vulkan -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DAGENT_NCNN_SOURCE_DIR="$PWD/.ci-src/ncnn" -DAGENT_NCNN_VULKAN_TESTS=ON -DNCNN_SIMPLEVK=ON -DNCNN_SYSTEM_GLSLANG=OFF -DNCNN_OPENMP=OFF -DNCNN_SIMPLEOMP=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
       - name: Compile strict Vulkan and upstream operator regressions
-        run: cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage test_vulkan_interp_coordinates test_vulkan_priorbox test_vulkan_stability test_priorbox test_softmax test_swiglu test_convolution1d test_convolutiondepthwise1d test_deconvolution1d test_convolution3d test_rotaryembed test_reduction test_convolution_int8_smoke test_memorydata test_layernorm test_rmsnorm test_groupnorm test_instancenorm test_unaryop test_net test_permute
+        run: cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage test_vulkan_interp_coordinates test_vulkan_priorbox test_vulkan_stability test_priorbox test_gemm test_softmax test_swiglu test_convolution1d test_convolutiondepthwise1d test_deconvolution1d test_convolution3d test_rotaryembed test_reduction test_convolution_int8_smoke test_memorydata test_layernorm test_rmsnorm test_groupnorm test_instancenorm test_unaryop test_net test_permute
       - name: Require INT8 StorageBuffer SPIR-V compilation
         run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 120 -R '^test_vulkan_int8_storage$'
       - name: Verify a missing Vulkan device fails instead of skipping
@@ -303,7 +303,7 @@ jobs:
       - name: Require submitted Vulkan work with subgroup on and off
         run: ctest --test-dir build/ncnn-vulkan --verbose --timeout 600 -R '^test_vulkan_(required|matrix_required)$' | tee build/ncnn-vulkan/required-vulkan.txt
       - name: Run upstream PriorBox, Softmax, Conv3D and existing operator regressions
-        run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 600 -R '^test_(layernorm|rmsnorm|groupnorm|instancenorm|unaryop|net|memorydata|convolution_int8_smoke|priorbox|softmax|swiglu|convolution1d|convolutiondepthwise1d|deconvolution1d|convolution3d|rotaryembed|reduction|permute)$' | tee build/ncnn-vulkan/upstream-tests.txt
+        run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 600 -R '^test_(layernorm|rmsnorm|groupnorm|instancenorm|unaryop|net|memorydata|convolution_int8_smoke|priorbox|gemm|softmax|swiglu|convolution1d|convolutiondepthwise1d|deconvolution1d|convolution3d|rotaryembed|reduction|permute)$' | tee build/ncnn-vulkan/upstream-tests.txt
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
