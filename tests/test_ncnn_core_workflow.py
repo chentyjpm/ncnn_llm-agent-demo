@@ -27,6 +27,23 @@ class NcnnCoreWorkflowTests(unittest.TestCase):
                 self.assertIsNotNone(pattern.fullmatch(target))
         self.assertIn('--no-tests=error', test_args)
 
+    def test_attention_cache_regressions_are_required(self):
+        workflow = (ROOT / '.github/workflows/ncnn-core.yml').read_text(encoding='utf-8')
+        for directory in ('ncnn-core', 'ncnn-x86-dispatch', 'ncnn-vulkan'):
+            builds = [shlex.split(line.strip().removeprefix('run: '))
+                      for line in workflow.splitlines()
+                      if f'cmake --build build/{directory} ' in line and '--target' in line]
+            runs = [shlex.split(line.strip().removeprefix('run: '))
+                    for line in workflow.splitlines()
+                    if f'ctest --test-dir build/{directory} ' in line and '-R' in line]
+            for target in ('test_sdpa', 'test_sdpa_kvcache', 'test_sdpa_kvcache_session',
+                           'test_sdpa_oom', 'test_multiheadattention_kvcache',
+                           'test_multiheadattention_kvcache_allocator', 'test_multiheadattention_block_quant'):
+                with self.subTest(directory=directory, target=target):
+                    self.assertTrue(any(target in build[build.index('--target') + 1:] for build in builds))
+                    self.assertTrue(any('--no-tests=error' in run and re.fullmatch(run[run.index('-R') + 1], target)
+                                        for run in runs))
+
     def test_depthwise_smoke_is_registered_with_upstream_testutil(self):
         target = 'test_convolutiondepthwise_5x5_smoke'
         self.assertIn(f'add_executable({target} {target}.cpp)', self.cmake)
