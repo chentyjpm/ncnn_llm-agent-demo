@@ -24,7 +24,8 @@ concurrency:
 jobs:
   cpu:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Allow slow same-provider Coder download plus exact numerical/inference checks.
+    timeout-minutes: 65
     env:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8

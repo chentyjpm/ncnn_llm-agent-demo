@@ -17,6 +17,32 @@ from scripts import ci_native as ci
 from scripts import native_regression as native
 
 
+class RealCatalogProgressTests(unittest.TestCase):
+    def test_install_timeout_preserves_snapshot_and_cancels(self):
+        from scripts import model_catalog_inference as smoke
+        hub = mock.Mock()
+        hub.status.return_value = {'job': {'status':'downloading', 'file_downloaded':17, 'file_total':100, 'resume_attempts':2}}
+        case = {'model':'qwen_coder05'}
+        with mock.patch.object(smoke.time, 'monotonic', side_effect=[0, 0, 2]):
+            with self.assertRaises(TimeoutError):
+                smoke.wait_install(hub, case, 1)
+        hub.stop.assert_called_once()
+        self.assertEqual(case['job']['file_downloaded'], 17)
+        self.assertEqual(case['job']['resume_attempts'], 2)
+        self.assertEqual(case['phases_observed'], ['downloading'])
+
+    def test_install_success_and_phases_are_not_assumed(self):
+        from scripts import model_catalog_inference as smoke
+        hub = mock.Mock()
+        hub.status.side_effect = [{'job':{'status':'verifying'}}, {'job':{'status':'completed', 'verified_files':5}}]
+        case = {'model':'qwen15'}
+        with mock.patch.object(smoke.time, 'sleep'), mock.patch.object(smoke.time, 'monotonic', return_value=0):
+            smoke.wait_install(hub, case, 1)
+        self.assertEqual(case['job']['verified_files'], 5)
+        self.assertEqual(case['phases_observed'], ['verifying','completed'])
+        hub.stop.assert_not_called()
+
+
 class FixtureCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='ci-regression-fixture-')

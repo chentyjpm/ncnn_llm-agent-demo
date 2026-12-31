@@ -84,6 +84,19 @@ class NcnnCoreWorkflowTests(unittest.TestCase):
             self.assertIn(check, source)
         self.assertNotIn('pipeline_softmax_reduce_max', source)
 
+    def test_reduction_current_routes_and_old_matched_host_shader_still_required(self):
+        source = (ROOT / 'model-tests/ncnn-core/test_vulkan_stability.cpp').read_text(encoding='utf-8')
+        workflow = (ROOT / '.github/workflows/ncnn-core.yml').read_text(encoding='utf-8')
+        for check in ('pipeline_reduction_contiguous', 'pipeline_reduction_partial',
+                      'pipeline_reduction_finish', 'pipeline_reduction_channel', 'pipeline_reduction_spatial',
+                      'dispatches != required', 'readback(name', 'legacy-generic'):
+            self.assertIn(check, source)
+        self.assertIn("'^test_vulkan_(stability|required|matrix_required)$'", workflow)
+        self.assertIn('pair=(src/layer/vulkan/reduction_vulkan.cpp src/layer/vulkan/shader/reduction.comp)', workflow)
+        self.assertIn('paths=(src/layer/vulkan/reduction_vulkan.cpp src/layer/vulkan/shader/reduction.comp)', workflow)
+        self.assertIn('test "$result" = 2', workflow)
+        self.assertIn('NUMERICAL_MISMATCH', workflow)
+
     def test_int8_depthwise_is_bounded_and_fails_without_int8(self):
         target = 'test_convolutiondepthwise_int8_smoke'
         self.assertIn(f'add_test(NAME {target} COMMAND {target})', self.cmake)

@@ -198,13 +198,13 @@ jobs:
             cat "build/ncnn-vulkan/no-device-$target.txt"
             grep -F 'a working Vulkan device is required' "build/ncnn-vulkan/no-device-$target.txt"
           done
-      - name: Require finite LogSumExp, FP32 accumulation and standalone or fused Mish
-        run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 600 -R '^test_vulkan_stability$' | tee build/ncnn-vulkan/stability-current.txt
+      - name: Require all current strict Vulkan stability and matrix probes
+        run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 600 -R '^test_vulkan_(stability|required|matrix_required)$' | tee build/ncnn-vulkan/stability-current.txt
       - name: Prove FP32 accumulation companion detects previous half accumulation
         run: |
           git -C .ci-src/ncnn fetch --no-tags --depth=1 origin 09981a0796cc0dd629ed5ba0f8d55653cc1406a5
-          shader=src/layer/vulkan/shader/reduction.comp
-          git -C .ci-src/ncnn show "09981a0796cc0dd629ed5ba0f8d55653cc1406a5:$shader" > ".ci-src/ncnn/$shader"
+          pair=(src/layer/vulkan/reduction_vulkan.cpp src/layer/vulkan/shader/reduction.comp)
+          git -C .ci-src/ncnn restore --source=09981a0796cc0dd629ed5ba0f8d55653cc1406a5 -- "${pair[@]}"
           cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_stability
           set +e
           build/ncnn-vulkan/test_vulkan_stability --reduction-fp32-accum --legacy-fp16-reduction-shader > build/ncnn-vulkan/accumulation-old.txt 2>&1
@@ -213,7 +213,7 @@ jobs:
           cat build/ncnn-vulkan/accumulation-old.txt
           test "$result" = 2
           grep -F NUMERICAL_MISMATCH build/ncnn-vulkan/accumulation-old.txt
-          git -C .ci-src/ncnn restore --source=HEAD -- "$shader"
+          git -C .ci-src/ncnn restore --source=HEAD -- "${pair[@]}"
           git -C .ci-src/ncnn diff --exit-code
           cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_stability
           build/ncnn-vulkan/test_vulkan_stability --reduction-fp32-accum --require-reduction-path=subgroup > build/ncnn-vulkan/accumulation-restored.txt 2>&1
@@ -223,13 +223,11 @@ jobs:
           git -C .ci-src/ncnn fetch --no-tags --depth=1 origin 36036fe31a585b2b8e051844af76b9edf0a5e518
           for suite in reduction mish; do
             if test "$suite" = reduction; then
-              shaders=(reduction.comp)
+              paths=(src/layer/vulkan/reduction_vulkan.cpp src/layer/vulkan/shader/reduction.comp)
             else
-              shaders=(mish.comp vulkan_activation.comp)
+              paths=(src/layer/vulkan/shader/mish.comp src/layer/vulkan/shader/vulkan_activation.comp)
             fi
-            for shader in "${shaders[@]}"; do
-              git -C .ci-src/ncnn show "36036fe31a585b2b8e051844af76b9edf0a5e518:src/layer/vulkan/shader/$shader" > ".ci-src/ncnn/src/layer/vulkan/shader/$shader"
-            done
+            git -C .ci-src/ncnn restore --source=36036fe31a585b2b8e051844af76b9edf0a5e518 -- "${paths[@]}"
             cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_stability
             set +e
             extra=()
@@ -250,9 +248,7 @@ jobs:
               test "$result" = 0
               echo 'OLD_MISH_NOT_REPRODUCED: this driver returns finite expected results' | tee -a "build/ncnn-vulkan/stability-old-$suite.txt"
             fi
-            for shader in "${shaders[@]}"; do
-              git -C .ci-src/ncnn restore --source=HEAD -- "src/layer/vulkan/shader/$shader"
-            done
+            git -C .ci-src/ncnn restore --source=HEAD -- "${paths[@]}"
             git -C .ci-src/ncnn diff --exit-code
           done
           cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_stability
@@ -300,8 +296,6 @@ jobs:
           git -C .ci-src/ncnn diff --exit-code
           cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_priorbox
           ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error -R '^test_vulkan_priorbox$' | tee build/ncnn-vulkan/priorbox-restored.txt
-      - name: Require submitted Vulkan work with subgroup on and off
-        run: ctest --test-dir build/ncnn-vulkan --verbose --timeout 600 -R '^test_vulkan_(required|matrix_required)$' | tee build/ncnn-vulkan/required-vulkan.txt
       - name: Run upstream PriorBox, Softmax, Conv3D and existing operator regressions
         run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 600 -R '^test_(layernorm|rmsnorm|groupnorm|instancenorm|unaryop|net|memorydata|convolution_int8_smoke|priorbox|gemm|softmax|swiglu|convolution1d|convolutiondepthwise1d|deconvolution1d|convolution3d|rotaryembed|reduction|permute|sdpa|sdpa_kvcache|sdpa_kvcache_session|sdpa_oom|multiheadattention_kvcache|multiheadattention_kvcache_allocator|multiheadattention_block_quant)$' | tee build/ncnn-vulkan/upstream-tests.txt
       - if: always()
