@@ -166,6 +166,141 @@ class ModelCenterTests(unittest.TestCase):
         with patch('local_agent.model_hub.open_https',side_effect=offline):self.hub._install(q)
         self.assertEqual(self.hub.job['status'],'failed');self.assertFalse(self.hub.active());self.assertEqual(len(calls),1);self.assertIn('modelscope.cn',calls[0])
 
+    def partial_quote(self):
+        q = self.resolve(provider='modelscope')
+        payload = b'0123456789'
+        q['files'] = [dict(q['files'][0], bytes=len(payload), digest=hashlib.sha256(payload).hexdigest())]
+        q['download_bytes'] = len(payload)
+        return q, payload
+
+    def range_response(self, payload, start=None, total=10, status=206, content_range=None):
+        response = io.BytesIO(payload)
+        response.status = status if start is not None else 200
+        response.headers = {} if start is None else {'Content-Range': content_range or f'bytes {start}-{total-1}/{total}'}
+        return response
+
+    def test_modelscope_truncated_transfer_resumes_same_pinned_url_and_checks_full_digest(self):
+        q, payload = self.partial_quote()
+        responses = [self.range_response(payload[:3]), self.range_response(payload[3:7], 3), self.range_response(payload[7:], 7)]
+        def exporter(cache, stage, **kwargs):
+            self.assertEqual((cache / q['files'][0]['name']).read_bytes(), payload)
+            stage.mkdir()
+            (stage / 'converted-fixture').write_bytes(b'fixture')
+        with patch('local_agent.model_hub.open_https', side_effect=responses) as opener, patch('scripts.qwen05_export.export_model', side_effect=exporter):
+            self.hub._install(q)
+        self.assertEqual(self.hub.job['status'], 'completed', self.hub.job)
+        self.assertEqual(self.hub.job['network_bytes'], len(payload))
+        self.assertEqual(self.hub.active()['llm'], q['id'])
+        url = file_url(q, q['files'][0])
+        self.assertEqual([(c.args, c.kwargs) for c in opener.call_args_list], [((url,), {}), ((url,), {'range_start':3}), ((url,), {'range_start':7})])
+
+    def timeout_response(self, payload, start=None):
+        response = self.range_response(payload, start)
+        original_read = response.read
+        def read(n):
+            data = original_read(n)
+            if not data:
+                raise TimeoutError('The read operation timed out')
+            return data
+        response.read = read
+        return response
+
+    def test_modelscope_progressing_read_timeout_resumes_exact_same_url(self):
+        q, payload = self.partial_quote()
+        responses = [self.timeout_response(payload[:3]), self.timeout_response(payload[3:7], 3), self.range_response(payload[7:], 7)]
+        def exporter(cache, stage, **kwargs):
+            self.assertEqual((cache / q['files'][0]['name']).read_bytes(), payload)
+            stage.mkdir()
+            (stage / 'converted-fixture').write_bytes(b'fixture')
+        with patch('local_agent.model_hub.open_https', side_effect=responses) as opener, patch('scripts.qwen05_export.export_model', side_effect=exporter):
+            self.hub._install(q)
+        self.assertEqual(self.hub.job['status'], 'completed', self.hub.job)
+        self.assertEqual(self.hub.job['network_bytes'], len(payload))
+        self.assertEqual(self.hub.job['resume_attempts'], 2)
+        self.assertEqual(self.hub.active()['llm'], q['id'])
+        url = file_url(q, q['files'][0])
+        self.assertEqual([(c.args, c.kwargs) for c in opener.call_args_list], [((url,), {}), ((url,), {'range_start':3}), ((url,), {'range_start':7})])
+
+    def test_modelscope_read_timeout_without_progress_fails_closed(self):
+        q, payload = self.partial_quote()
+        for responses in [[self.timeout_response(b'')], [self.range_response(payload[:3]), self.timeout_response(b'', 3)]]:
+            with self.subTest(count=len(responses)), patch('local_agent.model_hub.open_https', side_effect=responses) as opener:
+                self.hub._install(q)
+                self.assertEqual(opener.call_count, len(responses))
+                self.assertEqual(self.hub.job['status'], 'failed')
+                self.assertIn('TimeoutError', self.hub.job['error'])
+                self.assertFalse(self.hub.active())
+                self.assertFalse(list(self.hub.models.rglob('*.part')))
+
+    def test_modelscope_mixed_eof_and_timeout_share_resume_limit(self):
+        q, payload = self.partial_quote()
+        responses = [self.timeout_response(payload[:1])] + [
+            (self.timeout_response if i % 2 else self.range_response)(payload[i:i+1], i)
+            for i in range(1, 7)]
+        with patch('local_agent.model_hub.open_https', side_effect=responses) as opener:
+            self.hub._install(q)
+        self.assertEqual(opener.call_count, 7)
+        self.assertEqual(self.hub.job['status'], 'failed')
+        self.assertFalse(self.hub.active())
+
+    def test_timeout_after_full_bytes_does_not_skip_end_validation(self):
+        q, payload = self.partial_quote()
+        with patch('local_agent.model_hub.open_https', return_value=self.timeout_response(payload)) as opener:
+            self.hub._install(q)
+        self.assertEqual(opener.call_count, 1)
+        self.assertEqual(self.hub.job['status'], 'failed')
+        self.assertIn('TimeoutError', self.hub.job['error'])
+        self.assertFalse(self.hub.active())
+
+    def test_hf_read_timeout_does_not_change_provider_or_retry(self):
+        q = self.resolve()
+        q['files'] = q['files'][:1]
+        with patch('local_agent.model_hub.open_https', return_value=self.timeout_response(b'123')) as opener:
+            self.hub._install(q)
+        self.assertEqual(self.hub.job['status'], 'failed')
+        self.assertIn('TimeoutError', self.hub.job['error'])
+        self.assertEqual(opener.call_count, 1)
+        self.assertFalse(self.hub.active())
+
+    def test_modelscope_range_ignored_wrong_start_or_wrong_total_never_activates(self):
+        q, payload = self.partial_quote()
+        for response in [self.range_response(payload[3:], 3, status=200),
+                         self.range_response(payload[3:], 4),
+                         self.range_response(payload[3:], 3, total=11)]:
+            with self.subTest(headers=response.headers, status=response.status):
+                with patch('local_agent.model_hub.open_https', side_effect=[self.range_response(payload[:3]), response]) as opener:
+                    self.hub._install(q)
+                self.assertEqual(self.hub.job['status'], 'failed')
+                self.assertIn('续传范围', self.hub.job['error'])
+                self.assertEqual(opener.call_count, 2)
+                self.assertFalse(self.hub.active())
+
+    def test_modelscope_resumed_corrupt_file_never_activates(self):
+        q, payload = self.partial_quote()
+        with patch('local_agent.model_hub.open_https', side_effect=[self.range_response(payload[:3]), self.range_response(b'xxxxxxx', 3)]):
+            self.hub._install(q)
+        self.assertEqual(self.hub.job['status'], 'failed')
+        self.assertIn('校验和', self.hub.job['error'])
+        self.assertFalse(self.hub.active())
+
+    def test_modelscope_resume_no_progress_stops_and_partial_is_not_active(self):
+        q, payload = self.partial_quote()
+        with patch('local_agent.model_hub.open_https', side_effect=[self.range_response(payload[:3]), self.range_response(b'', 3)]) as opener:
+            self.hub._install(q)
+        self.assertEqual(opener.call_count, 2)
+        self.assertEqual(self.hub.job['status'], 'failed')
+        self.assertFalse(self.hub.active())
+        self.assertFalse(list(self.hub.models.rglob('*.part')))
+
+    def test_modelscope_resume_has_bounded_attempts(self):
+        q, payload = self.partial_quote()
+        responses = [self.range_response(payload[:1])] + [self.range_response(payload[i:i+1], i) for i in range(1, 7)]
+        with patch('local_agent.model_hub.open_https', side_effect=responses) as opener:
+            self.hub._install(q)
+        self.assertEqual(opener.call_count, 7)
+        self.assertEqual(self.hub.job['status'], 'failed')
+        self.assertFalse(self.hub.active())
+
     def test_bad_checksum_never_activates(self):
         q=self.resolve();q['files']=q['files'][:1]
         with patch('local_agent.model_hub.open_https',return_value=contextlib.closing(io.BytesIO(b'1234567890'))):self.hub._install(q)

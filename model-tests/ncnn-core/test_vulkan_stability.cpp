@@ -104,9 +104,80 @@ static const char* reduction_path(const ncnn::GpuInfo& info, bool half_arithmeti
 {
     // 09981/36036 gate their subgroup branch on extended FP16 types. 437f18
     // does not: its subgroup accumulator is float even with FP16 arithmetic.
-    const bool subgroup = reduction_uses_subgroup(info) && (!legacy_shader || !half_arithmetic
-        || info.queryShaderSubgroupExtendedTypesFeatures().shaderSubgroupExtendedTypes);
+    const bool subgroup = reduction_uses_subgroup(info) && (legacy_shader
+        ? (!half_arithmetic || info.queryShaderSubgroupExtendedTypesFeatures().shaderSubgroupExtendedTypes)
+        : (info.vendor_id() != 0x5143 || info.queryMaintenance4Features().maintenance4));
     return subgroup ? "subgroup" : "shared";
+}
+
+// Calculate the selected current route from the independent test shape and
+// output count. Legacy controls rebuild the historical host + shader pair,
+// which only initialized the generic pipeline; never inspect new fields then.
+static bool reduction_workgroups(const ncnn::Reduction_vulkan& op, const ncnn::GpuInfo& info,
+                                 const stability::ReductionCase& tc, int outputs, bool legacy,
+                                 uint64_t& required, const char*& route)
+{
+    bool axes[4] = {false, false, false, false};
+    for (int i = 0; i < tc.dims; i++) axes[4 - tc.dims + i] = tc.axis_count == 0;
+    // In rank 3 the existing axes are c,h,w, not d,h,w.
+    if (tc.dims == 3) { axes[0] = axes[1]; axes[1] = false; }
+    for (int i = 0; i < tc.axis_count; i++)
+    {
+        const int a = tc.axes[i] < 0 ? tc.axes[i] + tc.dims : tc.axes[i];
+        axes[tc.dims == 3 ? (a == 0 ? 0 : a + 1) : a + 4 - tc.dims] = true;
+    }
+    const bool c = axes[0], d = axes[1], h = axes[2], w = axes[3];
+    const int size = (w ? tc.w : 1) * (h ? tc.h : 1) * (d ? tc.d : 1) * (c ? tc.c : 1);
+    const bool contiguous = w && (!d || h) && (!c || (h && (tc.dims != 4 || d)));
+    const bool channel = c && !w && !h && !d;
+    const bool spatial = !w && !c && (h != d) && (h ? tc.w : tc.w * tc.h) > 1;
+    if (!legacy && (channel || spatial))
+    {
+        // These cases use FP32 or native FP16 storage, not packed-half words.
+        const ncnn::Pipeline* const* choices = spatial ? op.pipeline_reduction_spatial : op.pipeline_reduction_channel;
+        if (!valid(choices[0]) || !valid(choices[2])) return false;
+        const int threads = choices[0]->local_size_x();
+        if (threads != 64 || choices[2]->local_size_x() != 64) return false;
+        const int sg = info.subgroup_size();
+        if (sg <= 0) return false;
+        const bool discrete = info.prefer_shader_local_memory();
+        const int channel_subgroups = std::min(sg, (size - 1) / sg + 1);
+        int width = 1;
+        if (spatial && discrete)
+        {
+            const int axis_tiles = (size - 1) / threads + 1;
+            const int target = outputs / sg / axis_tiles;
+            while (2 * width <= threads && 2 * width <= target) width *= 2;
+        }
+        else
+        {
+            const int target_groups = discrete && sg >= 64 ? sg : std::min(sg, channel_subgroups * channel_subgroups);
+            const int target = (outputs - 1) / target_groups + 1;
+            while (width < threads && width < target) width *= 2;
+        }
+        if (width == threads || channel || !discrete || width > 1)
+        {
+            route = width == threads ? "strided-direct" : "strided-tiled";
+            required = (outputs + width - 1) / width;
+            return required > 0;
+        }
+    }
+    if (!legacy && contiguous)
+    {
+        const int tiles = op.operation == ncnn::Reduction::ReductionOp_PROD ? 1 : (size + 4095) / 4096;
+        const ncnn::Pipeline* selected = tiles > 1 ? op.pipeline_reduction_partial : op.pipeline_reduction_contiguous;
+        if (!valid(selected) || (tiles > 1 && !valid(op.pipeline_reduction_finish))) return false;
+        if (selected->local_size_y() != 1 || selected->local_size_z() != 1) return false;
+        if (tiles > 1 && (op.pipeline_reduction_finish->local_size_y() != 1 || op.pipeline_reduction_finish->local_size_z() != 1)) return false;
+        route = tiles > 1 ? "contiguous-partial-finish" : "contiguous";
+        required = uint64_t(outputs) * (tiles + (tiles > 1 ? 1 : 0));
+        return required > 0;
+    }
+    route = legacy ? "legacy-generic" : "generic";
+    if (!valid(op.pipeline_reduction) || op.pipeline_reduction->local_size_x() != 256
+        || op.pipeline_reduction->local_size_y() != 1 || op.pipeline_reduction->local_size_z() != 1) return false;
+    required = groups(op.pipeline_reduction, 256, outputs, 1);
+    return required > 0;
 }
 
 static int reduction(ncnn::VulkanDevice* device, const stability::ReductionCase& tc,
@@ -123,9 +194,9 @@ static int reduction(ncnn::VulkanDevice* device, const stability::ReductionCase&
     op.vkdev = device;
     DestroyPipeline cleanup(op, r.opt);
     if (op.load_param(stability::reduction_params(tc)) || op.operation != 10 || !op.support_vulkan
-        || op.create_pipeline(r.opt) || !valid(op.pipeline_reduction)) return failure("Reduction op10 pipeline");
-    if (op.pipeline_reduction->local_size_x() != 256 || op.pipeline_reduction->local_size_y() != 1
-        || op.pipeline_reduction->local_size_z() != 1) return failure("Reduction local size");
+        || op.create_pipeline(r.opt)) return failure("Reduction op10 pipeline");
+    uint64_t required = 0; const char* route = 0;
+    if (!reduction_workgroups(op, device->info, tc, stability::count(expected.layout), legacy_shader, required, route)) return failure("Reduction selected pipeline");
     ncnn::VkCompute cmd(device);
     ncnn::VkMat gpu, output;
     cmd.record_upload(input, gpu, r.opt);
@@ -134,10 +205,9 @@ static int reduction(ncnn::VulkanDevice* device, const stability::ReductionCase&
     const uint64_t before = cmd.pending_dispatch_total();
     if (op.forward(gpu, output, cmd, r.opt)) return failure("Reduction forward");
     const uint64_t dispatches = cmd.pending_dispatch_total() - before;
-    const uint64_t required = groups(op.pipeline_reduction, 256, stability::count(expected.layout), 1);
     if (!dispatches || dispatches != required || !layout(output, 1, half)) return failure("Reduction dispatch/layout");
-    std::fprintf(stderr, "EVIDENCE Reduction pipeline=op10 dispatch_groups=%llu expected_groups=%llu\n",
-                 (unsigned long long)dispatches, (unsigned long long)required);
+    std::fprintf(stderr, "EVIDENCE Reduction pipeline=op10 route=%s dispatch_groups=%llu expected_groups=%llu\n",
+                 route, (unsigned long long)dispatches, (unsigned long long)required);
     return readback("Reduction", cmd, output, r.opt, expected, half);
 }
 
@@ -166,9 +236,9 @@ static int reduction_fp32_accum(ncnn::VulkanDevice* device, const stability::Red
     pd.set(0, operation);
     pd.set(2, accumulation::coefficient(tc, operation));
     if (op.load_param(pd) || op.operation != operation || !op.support_vulkan
-        || op.create_pipeline(r.opt) || !valid(op.pipeline_reduction)) return failure("FP32 accumulation Reduction pipeline");
-    if (op.pipeline_reduction->local_size_x() != 256 || op.pipeline_reduction->local_size_y() != 1
-        || op.pipeline_reduction->local_size_z() != 1) return failure("FP32 accumulation Reduction local size");
+        || op.create_pipeline(r.opt)) return failure("FP32 accumulation Reduction pipeline");
+    uint64_t required = 0; const char* route = 0;
+    if (!reduction_workgroups(op, device->info, tc, stability::count(expected.expected.layout), legacy_shader, required, route)) return failure("FP32 accumulation selected pipeline");
     ncnn::VkCompute cmd(device);
     ncnn::VkMat gpu, output;
     // Raw exact storage avoids any FP16 conversion dispatch in the GPU upload.
@@ -179,10 +249,9 @@ static int reduction_fp32_accum(ncnn::VulkanDevice* device, const stability::Red
         return failure("FP32 accumulation raw input upload shape/storage");
     if (op.forward(gpu, output, cmd, r.opt)) return failure("FP32 accumulation Reduction forward");
     const uint64_t dispatches = cmd.pending_dispatch_total();
-    const uint64_t required = groups(op.pipeline_reduction, 256, stability::count(expected.expected.layout), 1);
     if (!dispatches || dispatches != required || !layout(output, 1, half)) return failure("FP32 accumulation dispatch/layout");
-    std::fprintf(stderr, "EVIDENCE ReductionFP32Accum pipeline=op%d path=%s exact_finite_input=1 min_accumulator=%.17g max_accumulator=%.17g dispatch_groups=%llu expected_groups=%llu\n",
-                 operation, reduction_path(device->info, half_arithmetic, legacy_shader),
+    std::fprintf(stderr, "EVIDENCE ReductionFP32Accum pipeline=op%d path=%s route=%s exact_finite_input=1 min_accumulator=%.17g max_accumulator=%.17g dispatch_groups=%llu expected_groups=%llu\n",
+                 operation, reduction_path(device->info, half_arithmetic, legacy_shader), route,
                  *std::min_element(expected.accumulators.begin(), expected.accumulators.end()),
                  *std::max_element(expected.accumulators.begin(), expected.accumulators.end()),
                  (unsigned long long)dispatches, (unsigned long long)required);
@@ -300,17 +369,17 @@ static int run(ncnn::VulkanDevice* device, bool run_reduction, bool run_mish, bo
     std::fprintf(stderr, "Vulkan device=%s driver=%s fp16_storage=%d fp16_arithmetic=%d subgroup_ops=0x%x\n",
                  info.device_name(), info.driver_name(), info.support_fp16_storage(), info.support_fp16_arithmetic(), info.support_subgroup_ops());
     if (!info.support_fp16_storage() || !info.support_fp16_arithmetic()) return failure("FP16 storage/arithmetic required; no skip");
-    // reduction.comp selects subgroup code from device feature macros, not
-    // opt.use_subgroup_ops. Toggling that option on the same device would NOT
-    // cover the shared-memory fallback; do not claim two paths from that toggle.
+    // Current contiguous/generic paths use the enabled subgroup shader option;
+    // strided paths are distinct and do not use subgroup arithmetic. The legacy
+    // control selects by device macros and may vary with half arithmetic.
     if (run_reduction || run_accum)
     {
         const char* fp32_path = reduction_path(info, false, legacy_shader);
         const char* fp16_path = reduction_path(info, true, legacy_shader);
-        std::fprintf(stderr, "CAPABILITY Reduction shader_contract=%s fp32_path=%s fp16_arithmetic_path=%s subgroup_size=%u extended_types=%d (not required by 437f18); %s\n",
-                     legacy_shader ? "legacy_fp16" : "437f18_float", fp32_path, fp16_path, info.subgroup_size(),
+        std::fprintf(stderr, "CAPABILITY Reduction shader_contract=%s fp32_path=%s fp16_arithmetic_path=%s subgroup_size=%u extended_types=%d (legacy precision condition only); %s\n",
+                     legacy_shader ? "legacy_fp16" : "current_float_contiguous_strided", fp32_path, fp16_path, info.subgroup_size(),
                      info.queryShaderSubgroupExtendedTypesFeatures().shaderSubgroupExtendedTypes,
-                     std::strcmp(fp32_path, fp16_path) == 0 ? "other_path=NOT_COVERED" : "paths=precision_dependent");
+                     std::strcmp(fp32_path, fp16_path) == 0 ? "alternate_contiguous_generic_path=NOT_COVERED" : "paths=precision_dependent");
         if (required_path && std::strcmp(required_path, fp32_path) != 0)
             return failure("requested Reduction shader path unavailable on this device; no skipped success");
     }
@@ -369,7 +438,7 @@ int main(int argc, char** argv)
         else if (!selected_suite && std::strcmp(argv[i], "--reduction-fp32-accum") == 0)
         { accum = true; reduction = mish = false; selected_suite = true; }
         // Reporting/requirement contract ONLY. The workflow must separately
-        // replace and rebuild the old .comp; this flag never changes a shader.
+        // replace and rebuild the historical host + shader; this flag never changes a shader.
         else if (!legacy_shader && std::strcmp(argv[i], "--legacy-fp16-reduction-shader") == 0) legacy_shader = true;
         else if (!required_path && std::strcmp(argv[i], "--require-reduction-path=subgroup") == 0) required_path = "subgroup";
         else if (!required_path && std::strcmp(argv[i], "--require-reduction-path=shared") == 0) required_path = "shared";

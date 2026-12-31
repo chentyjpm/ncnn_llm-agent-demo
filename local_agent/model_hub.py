@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shutil
@@ -256,15 +257,54 @@ class ModelHub:
                     self._update(status='downloading', message='连接下载源，等待数据…', file_downloaded=0, file_total=item['bytes'])
                     try:
                         url = file_url(quote,item)
-                        with open_https(url) as response, temp.open('wb') as stream:
-                            self._update(last_download_host=response_host(response, url))
-                            # Small reads keep visible progress moving, not waiting for an entire MiB.
-                            while data := response.read(64*1024):
-                                self._check_stop(); got += len(data); transferred += len(data)
-                                if got > item['bytes']: raise ValueError('文件大小超过下载清单，已停止')
-                                stream.write(data)
-                                self._bytes(count+got,transferred)
-                                self._update(file_downloaded=got, message='正在下载')
+                        # Only resume a truncated or timed-out, progressing ModelScope transfer within
+                        # this already-consented install, using exactly the same URL.
+                        # A range response must identify the precise remaining bytes;
+                        # no fallback to another provider or unverified model is allowed.
+                        resumes = 0
+                        with temp.open('wb') as stream:
+                            while True:
+                                self._check_stop()
+                                start = got
+                                read_error = None
+                                requested = open_https(url, range_start=start) if start else open_https(url)
+                                with requested as response:
+                                    self._update(last_download_host=response_host(response, url))
+                                    end = item['bytes'] - 1
+                                    if start:
+                                        match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', response.headers.get('Content-Range', ''))
+                                        if (getattr(response, 'status', None) != 206 or not match
+                                                or int(match[1]) != start or int(match[3]) != item['bytes']
+                                                or not start <= int(match[2]) < item['bytes']
+                                                or response.headers.get('Content-Encoding', 'identity').lower() != 'identity'):
+                                            raise ValueError('续传范围或文件大小与下载清单不匹配：' + item['name'])
+                                        end = int(match[2])
+                                    # Small reads keep visible progress moving, not waiting for an entire MiB.
+                                    while True:
+                                        # Only the network read may be retried. Disk errors,
+                                        # TLS/HTTP failures and invalid range metadata fail closed.
+                                        try:
+                                            data = response.read(64*1024)
+                                        except TimeoutError as exc:
+                                            read_error = exc
+                                            break
+                                        if not data:
+                                            break
+                                        self._check_stop(); got += len(data); transferred += len(data)
+                                        if got > end + 1: raise ValueError('文件大小超过下载清单或续传范围，已停止')
+                                        stream.write(data)
+                                        self._bytes(count+got,transferred)
+                                        self._update(file_downloaded=got, message='正在下载')
+                                self._check_stop()
+                                if got == item['bytes'] and read_error is None:
+                                    break
+                                if provider != 'modelscope' or got <= start or got >= item['bytes'] or resumes >= 6:
+                                    if read_error is not None:
+                                        raise read_error
+                                    break
+                                resumes += 1
+                                reason = '下载读取超时' if read_error is not None else '下载连接提前结束'
+                                self._update(message=reason+'，正在从原下载源继续', resume_attempts=resumes)
                         self._update(status='verifying', message='正在核对文件校验和')
                         if got != item['bytes'] or digest(temp,item['algorithm'],self.cancelled.is_set) != item['digest']:
                             raise ValueError('文件大小或校验和不匹配：' + item['name'])

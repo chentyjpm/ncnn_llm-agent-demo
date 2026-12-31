@@ -95,7 +95,7 @@ def _https_host(url):
     return p.hostname or ''
 
 
-def open_https(url, timeout=30):
+def open_https(url, timeout=30, *, range_start=None):
     host = _https_host(url)
     if host not in ('huggingface.co', 'hf-mirror.com', 'modelscope.cn', 'mirrors.sdu.edu.cn'):
         raise ValueError('Only reviewed model providers are supported')
@@ -123,7 +123,12 @@ def open_https(url, timeout=30):
     except ImportError:
         ctx = ssl.create_default_context()
     opener = urllib.request.build_opener(Redirect(), urllib.request.HTTPSHandler(context=ctx))
-    return opener.open(urllib.request.Request(url, headers={'User-Agent': 'LocalAgent-Desktop/0.4'}), timeout=timeout)
+    headers = {'User-Agent': 'LocalAgent-Desktop/0.4'}
+    if range_start is not None:
+        if host != 'modelscope.cn' or type(range_start) is not int or range_start <= 0:
+            raise ValueError('Unsupported download range')
+        headers.update({'Range': f'bytes={range_start}-', 'Accept-Encoding': 'identity'})
+    return opener.open(urllib.request.Request(url, headers=headers), timeout=timeout)
 
 
 def read_metadata(url, opener, transport=None):

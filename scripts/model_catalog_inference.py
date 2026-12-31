@@ -15,6 +15,35 @@ from local_agent.model_hub import ModelHub,BUSY
 from local_agent.backends import NcnnBridgeBackend
 
 
+# The actual Coder download is ~1 GB and the ModelScope CI path has
+# repeatedly progressed at sub-MB/s. Budget more wall time, not a weaker
+# integrity or inference gate. Keep a meaningful timeout snapshot.
+INSTALL_TIMEOUT_SECONDS = {'modelscope': 2700, 'huggingface': 1200}
+
+
+def wait_install(hub, case, timeout_seconds):
+    deadline = time.monotonic() + timeout_seconds
+    phases = []
+    next_report = time.monotonic()
+    while True:
+        job = hub.status()['job']
+        phase = job['status']
+        if not phases or phases[-1] != phase:
+            phases.append(phase)
+        case.update(job=job, phases_observed=list(phases))
+        if phase not in BUSY:
+            return
+        now = time.monotonic()
+        if now >= deadline:
+            hub.stop()
+            raise TimeoutError(f'Real model installation exceeded {timeout_seconds} seconds')
+        if now >= next_report:
+            print('install progress', case['model'], {k:job.get(k) for k in
+                  ('status','downloaded','total','file_downloaded','file_total','verified_files','resume_attempts','speed_bps')}, flush=True)
+            next_report = now + 60
+        time.sleep(.25)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--binary',type=Path,required=True)
@@ -28,14 +57,8 @@ def main():
             try:
                 q=hub.prepare(model,provider)
                 case['offer']={k:v for k,v in q.items() if k!='ticket'}
-                hub.start(q['ticket'],True);deadline=time.monotonic()+1200;phases=[]
-                while hub.status()['job']['status'] in BUSY:
-                    if time.monotonic()>deadline:
-                        hub.stop();raise TimeoutError('Real model installation exceeded 20 minutes')
-                    phase=hub.status()['job']['status']
-                    if not phases or phases[-1]!=phase:phases.append(phase)
-                    time.sleep(.25)
-                case['job']=hub.status()['job'];case['phases_observed']=phases
+                hub.start(q['ticket'],True)
+                wait_install(hub, case, INSTALL_TIMEOUT_SECONDS[provider])
                 if case['job']['status']!='completed':raise RuntimeError(case['job'].get('error','Installation failed'))
                 if hub.active().get('llm')!=model:raise AssertionError('Installed model was not activated')
                 backend=NcnnBridgeBackend({'command':[str(a.binary.resolve())],'model':str(hub.models/model),

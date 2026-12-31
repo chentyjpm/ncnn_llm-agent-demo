@@ -229,8 +229,23 @@ static int sdpa_case(ncnn::VulkanDevice* device, int storage, int mask_type)
     if (op.use_cooperative_matrix || !valid(op.pipeline_sdpa_qk_cross)
         || !valid(op.pipeline_sdpa_qkv_cross) || !op.qk_softmax) return failure(__func__, __LINE__);
     const ncnn::Softmax_vulkan* softmax = static_cast<ncnn::Softmax_vulkan*>(op.qk_softmax);
-    if (!valid(softmax->pipeline_softmax_reduce_max) || !valid(softmax->pipeline_softmax_exp_sub_max)
-        || !valid(softmax->pipeline_softmax_reduce_sum) || !valid(softmax->pipeline_softmax_div_sum)) return failure(__func__, __LINE__);
+    // The pinned Softmax now fuses the reduction and normalization. This
+    // innermost-axis score tensor has short pack1 rows, not a tiled path.
+    if (softmax->axis != -1 || !valid(softmax->pipeline_softmax)
+        || !valid(softmax->pipeline_softmax_short)) return failure(__func__, __LINE__);
+    const int threads = softmax->pipeline_softmax->local_size_x();
+    const int row_words = storage == 1 ? (k.h + 1) / 2 : k.h;
+    int row_lanes = 1;
+    while (row_lanes < row_words && row_lanes < threads) row_lanes *= 2;
+    const bool short_rows = row_lanes < threads;
+    const ncnn::Pipeline* selected_softmax = short_rows ? softmax->pipeline_softmax_short : softmax->pipeline_softmax;
+    if (threads <= 0 || selected_softmax->local_size_x() != static_cast<uint32_t>(threads)) return failure(__func__, __LINE__);
+    const uint64_t rows = uint64_t(q.h) * q.c;
+    const uint64_t groups = short_rows ? (rows + threads / row_lanes - 1) / (threads / row_lanes) : rows;
+    const uint64_t max_x = device->info.max_workgroup_count_x();
+    const uint64_t linear_x = std::min(groups, max_x);
+    if (!linear_x) return failure(__func__, __LINE__);
+    const uint64_t softmax_groups = short_rows ? linear_x * ((groups + linear_x - 1) / linear_x) : rows;
     ncnn::VkCompute cmd(device);
     std::vector<ncnn::VkMat> in(4), out(1);
     if (!upload(cmd, q, in[0], opt, storage) || !upload(cmd, k, in[1], opt, storage)
@@ -238,13 +253,9 @@ static int sdpa_case(ncnn::VulkanDevice* device, int storage, int mask_type)
     const uint64_t before = cmd.pending_dispatch_total();
     if (op.forward(in, out, cmd, opt)) return failure(__func__, __LINE__);
     const uint64_t actual = cmd.pending_dispatch_total() - before;
-    // Two cross products plus all four pack1 softmax stages. Its reduction
-    // workspaces have shape (query_rows, heads), unlike the 3D score tensor.
+    // Both cross products plus the exact fused Softmax workgroup count.
     const uint64_t required = workgroups(op.pipeline_sdpa_qk_cross, (k.h + 3) / 4, (q.h + 3) / 4, q.c)
-        + workgroups(softmax->pipeline_softmax_reduce_max, q.h, q.c, 1)
-        + workgroups(softmax->pipeline_softmax_exp_sub_max, k.h, q.h, q.c)
-        + workgroups(softmax->pipeline_softmax_reduce_sum, q.h, q.c, 1)
-        + workgroups(softmax->pipeline_softmax_div_sum, k.h, q.h, q.c)
+        + softmax_groups
         + workgroups(op.pipeline_sdpa_qkv_cross, (v.w + 3) / 4, (q.h + 3) / 4, q.c);
     if (actual != required)
         fprintf(stderr, "FAIL: expected %llu operator workgroups, observed %llu\n",

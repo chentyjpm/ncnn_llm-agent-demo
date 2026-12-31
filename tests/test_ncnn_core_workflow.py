@@ -27,6 +27,48 @@ class NcnnCoreWorkflowTests(unittest.TestCase):
                 self.assertIsNotNone(pattern.fullmatch(target))
         self.assertIn('--no-tests=error', test_args)
 
+    def test_attention_cache_regressions_are_required(self):
+        workflow = (ROOT / '.github/workflows/ncnn-core.yml').read_text(encoding='utf-8')
+        for directory in ('ncnn-core', 'ncnn-x86-dispatch', 'ncnn-vulkan'):
+            builds = [shlex.split(line.strip().removeprefix('run: '))
+                      for line in workflow.splitlines()
+                      if f'cmake --build build/{directory} ' in line and '--target' in line]
+            runs = [shlex.split(line.strip().removeprefix('run: '))
+                    for line in workflow.splitlines()
+                    if f'ctest --test-dir build/{directory} ' in line and '-R' in line]
+            for target in ('test_sdpa', 'test_sdpa_kvcache', 'test_sdpa_kvcache_session',
+                           'test_sdpa_oom', 'test_multiheadattention_kvcache',
+                           'test_multiheadattention_kvcache_allocator', 'test_multiheadattention_block_quant'):
+                with self.subTest(directory=directory, target=target):
+                    self.assertTrue(any(target in build[build.index('--target') + 1:] for build in builds))
+                    self.assertTrue(any('--no-tests=error' in run and re.fullmatch(run[run.index('-R') + 1], target)
+                                        for run in runs))
+
+    def test_vulkan_attention_suite_has_bounded_job_and_test_timeouts(self):
+        workflow = (ROOT / '.github/workflows/ncnn-core.yml').read_text(encoding='utf-8')
+        vulkan = workflow.split('  vulkan-lavapipe:', 1)[1].split('  arm-fp16-depthwise:', 1)[0]
+        self.assertIn('timeout-minutes: 120', vulkan)
+        upstream = next(line for line in vulkan.splitlines() if 'tee build/ncnn-vulkan/upstream-tests.txt' in line)
+        long = next(line for line in vulkan.splitlines() if 'tee build/ncnn-vulkan/upstream-long-convolution-tests.txt' in line)
+        self.assertIn('--no-tests=error --timeout 600', upstream)
+        self.assertIn('--no-tests=error --timeout 1800', long)
+        self.assertIn('|| status=1', upstream)
+        self.assertIn('|| status=1', long)
+        self.assertIn('exit "$status"', vulkan)
+        normal_pattern = re.compile(shlex.split(upstream)[shlex.split(upstream).index('-R') + 1])
+        long_pattern = re.compile(shlex.split(long)[shlex.split(long).index('-R') + 1])
+        ordinary = ('layernorm', 'rmsnorm', 'groupnorm', 'instancenorm', 'unaryop', 'net',
+                    'memorydata', 'convolution_int8_smoke', 'priorbox', 'gemm', 'softmax',
+                    'swiglu', 'convolution1d', 'deconvolution1d', 'rotaryembed', 'reduction',
+                    'permute', 'sdpa', 'sdpa_kvcache', 'sdpa_kvcache_session', 'sdpa_oom',
+                    'multiheadattention_kvcache', 'multiheadattention_kvcache_allocator',
+                    'multiheadattention_block_quant')
+        heavy = ('convolution3d', 'convolutiondepthwise1d')
+        for name in ordinary + heavy:
+            target = 'test_' + name
+            self.assertEqual(bool(normal_pattern.fullmatch(target)), name in ordinary)
+            self.assertEqual(bool(long_pattern.fullmatch(target)), name in heavy)
+
     def test_depthwise_smoke_is_registered_with_upstream_testutil(self):
         target = 'test_convolutiondepthwise_5x5_smoke'
         self.assertIn(f'add_executable({target} {target}.cpp)', self.cmake)
@@ -42,6 +84,43 @@ class NcnnCoreWorkflowTests(unittest.TestCase):
         self.assertIn('test_vulkan_int8_storage', self.cmake)
         self.assertIn('--target test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage', vulkan)
         self.assertIn("--no-tests=error --timeout 120 -R '^test_vulkan_int8_storage$'", vulkan)
+
+    def test_norm_probe_requires_pipeline_identity_dispatch_and_numeric_comparison(self):
+        source = (ROOT / 'model-tests/ncnn-core/test_vulkan_required.cpp').read_text(encoding='utf-8')
+        workflow = (ROOT / '.github/workflows/ncnn-core.yml').read_text(encoding='utf-8')
+        self.assertIn('test_vulkan_required', self.cmake)
+        self.assertIn('for target in test_vulkan_required', workflow)
+        for check in ('create_layer_vulkan(name)', 'op->support_vulkan',
+                      'expected.pipeline() == actual->pipeline()',
+                      'dispatches != expected_dispatches',
+                      'cmd.submit_and_wait()', 'CompareMat(expected, output',
+                      'requested && subgroup', '131073', 'AGENT_REQUIRE_LAVAPIPE'):
+            with self.subTest(check=check):
+                self.assertIn(check, source)
+        for name in ('GroupNorm', 'InstanceNorm', 'LayerNorm', 'RMSNorm'):
+            self.assertIn('"' + name + '"', source)
+        self.assertNotIn('pipeline_groupnorm_reduce_subgroup', source)
+
+    def test_sdpa_matrix_probe_requires_fused_softmax_and_both_cross_products(self):
+        source = (ROOT / 'model-tests/ncnn-core/test_vulkan_matrix_required.cpp').read_text(encoding='utf-8')
+        for check in ('softmax->axis != -1', 'pipeline_softmax_short', 'row_lanes', 'softmax_groups',
+                      'workgroups(op.pipeline_sdpa_qk_cross', 'workgroups(op.pipeline_sdpa_qkv_cross',
+                      'actual != required', 'cmd.submit_and_wait()', 'compare_download(expected, downloaded'):
+            self.assertIn(check, source)
+        self.assertNotIn('pipeline_softmax_reduce_max', source)
+
+    def test_reduction_current_routes_and_old_matched_host_shader_still_required(self):
+        source = (ROOT / 'model-tests/ncnn-core/test_vulkan_stability.cpp').read_text(encoding='utf-8')
+        workflow = (ROOT / '.github/workflows/ncnn-core.yml').read_text(encoding='utf-8')
+        for check in ('pipeline_reduction_contiguous', 'pipeline_reduction_partial',
+                      'pipeline_reduction_finish', 'pipeline_reduction_channel', 'pipeline_reduction_spatial',
+                      'dispatches != required', 'readback(name', 'legacy-generic'):
+            self.assertIn(check, source)
+        self.assertIn("'^test_vulkan_(stability|required|matrix_required)$'", workflow)
+        self.assertIn('pair=(src/layer/vulkan/reduction_vulkan.cpp src/layer/vulkan/shader/reduction.comp)', workflow)
+        self.assertIn('paths=(src/layer/vulkan/reduction_vulkan.cpp src/layer/vulkan/shader/reduction.comp)', workflow)
+        self.assertIn('test "$result" = 2', workflow)
+        self.assertIn('NUMERICAL_MISMATCH', workflow)
 
     def test_int8_depthwise_is_bounded_and_fails_without_int8(self):
         target = 'test_convolutiondepthwise_int8_smoke'
