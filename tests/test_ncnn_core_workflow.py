@@ -60,6 +60,22 @@ class NcnnCoreWorkflowTests(unittest.TestCase):
         self.assertIn('--target test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage', vulkan)
         self.assertIn("--no-tests=error --timeout 120 -R '^test_vulkan_int8_storage$'", vulkan)
 
+    def test_norm_probe_requires_pipeline_identity_dispatch_and_numeric_comparison(self):
+        source = (ROOT / 'model-tests/ncnn-core/test_vulkan_required.cpp').read_text(encoding='utf-8')
+        workflow = (ROOT / '.github/workflows/ncnn-core.yml').read_text(encoding='utf-8')
+        self.assertIn('test_vulkan_required', self.cmake)
+        self.assertIn('for target in test_vulkan_required', workflow)
+        for check in ('create_layer_vulkan(name)', 'op->support_vulkan',
+                      'expected.pipeline() == actual->pipeline()',
+                      'dispatches != expected_dispatches',
+                      'cmd.submit_and_wait()', 'CompareMat(expected, output',
+                      'requested && subgroup', '131073', 'AGENT_REQUIRE_LAVAPIPE'):
+            with self.subTest(check=check):
+                self.assertIn(check, source)
+        for name in ('GroupNorm', 'InstanceNorm', 'LayerNorm', 'RMSNorm'):
+            self.assertIn('"' + name + '"', source)
+        self.assertNotIn('pipeline_groupnorm_reduce_subgroup', source)
+
     def test_int8_depthwise_is_bounded_and_fails_without_int8(self):
         target = 'test_convolutiondepthwise_int8_smoke'
         self.assertIn(f'add_test(NAME {target} COMMAND {target})', self.cmake)
