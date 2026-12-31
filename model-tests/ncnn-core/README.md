@@ -12,9 +12,9 @@ upstream helper return-code 233 skips cannot satisfy it. Each case requires a
 valid selected pipeline, the expected buffer packing/storage, submitted command
 work, successful completion, and agreement with a numerical reference.
 
-With subgroup and FP16 capabilities, it runs **200 direct cases**:
+With subgroup and FP16 capabilities, it runs **216 direct cases**:
 
-- 68 existing LayerNorm, RMSNorm, and UnaryOp round-to-even cases.
+- 84 LayerNorm, RMSNorm, and UnaryOp round-to-even cases, including the added width 131073 for staged long-row normalization.
 - 112 GroupNorm/InstanceNorm cases: subgroup requested off/on, FP32/FP16
   storage and arithmetic, pack1/pack4, and seven numerical shapes per operator.
   These cover widths around the device subgroup size, width 4097, a 257×255
@@ -38,8 +38,7 @@ accuracy for half-stored coefficients.
 For both spatial norms, every selected reduction/coefficient/normalization
 pipeline must exist. The test predicts **all operator workgroups**, excluding
 upload/download, and compares that count to `pending_dispatch_total()`. That
-API counts workgroups, not dispatch calls. The model covers subgroup dispatch
-splitting and the distinct GroupNorm/InstanceNorm fallback variance chains.
+API counts workgroups, not dispatch calls. The model covers the selected fused, split and tiled routes, their apply stages, and validates the shader-cache identity of the primary subgroup/shared variant.
 Keep these checks aligned when changing the pinned implementation.
 
 The lavapipe CI job requires both subgroup and FP16 storage/arithmetic support;
@@ -51,7 +50,7 @@ limit. CI separately checks that an invalid ICD fails with the device diagnostic
 ## Strict matrix, attention and weight-copy companion
 
 `test_vulkan_matrix_required` adds **39 direct cases** when native FP16 storage
-is supported; the existing 200-case normalization companion is unchanged:
+is supported; in addition to the 216-case normalization companion:
 
 - 24 GEMM cases: FP32, packed FP16, and native FP16 storage; subgroup requested
   off/on; transposed/non-transposed A and B; aligned and odd M/N/K shapes;
@@ -60,8 +59,9 @@ is supported; the existing 200-case normalization companion is unchanged:
 - Nine SDPA cases: the same three storage modes and 2D, singleton-3D, and
   per-head-3D masks. Four query heads and two KV heads exercise grouped heads.
   Odd query/value embedding widths force the two `sdpa_cross` products rather
-  than flash attention. Every cross-product and all four Softmax pipelines
-  must be valid, and the total workgroup count must match all six stages.
+  than flash attention. Both cross-product pipelines and the fused pack1 Softmax pipeline variants
+  must be valid; the workgroup count includes the selected short-row or full-row
+  fused dispatch, using scalar or packed-half words as appropriate.
 - Six MemoryData cases: the same storage modes with pack1/pack4. Model upload
   uses an actual `VkWeightAllocator`, then MemoryData copies into a separate
   blob allocation. A single-threaded RAII observer forwards real

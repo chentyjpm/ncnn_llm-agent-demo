@@ -76,6 +76,14 @@ class NcnnCoreWorkflowTests(unittest.TestCase):
             self.assertIn('"' + name + '"', source)
         self.assertNotIn('pipeline_groupnorm_reduce_subgroup', source)
 
+    def test_sdpa_matrix_probe_requires_fused_softmax_and_both_cross_products(self):
+        source = (ROOT / 'model-tests/ncnn-core/test_vulkan_matrix_required.cpp').read_text(encoding='utf-8')
+        for check in ('softmax->axis != -1', 'pipeline_softmax_short', 'row_lanes', 'softmax_groups',
+                      'workgroups(op.pipeline_sdpa_qk_cross', 'workgroups(op.pipeline_sdpa_qkv_cross',
+                      'actual != required', 'cmd.submit_and_wait()', 'compare_download(expected, downloaded'):
+            self.assertIn(check, source)
+        self.assertNotIn('pipeline_softmax_reduce_max', source)
+
     def test_int8_depthwise_is_bounded_and_fails_without_int8(self):
         target = 'test_convolutiondepthwise_int8_smoke'
         self.assertIn(f'add_test(NAME {target} COMMAND {target})', self.cmake)

@@ -114,13 +114,13 @@ class RouteTests(unittest.TestCase):
 
 
 class NetworkPolicyTests(unittest.TestCase):
-    def handler(self, url='https://hf-mirror.com/api/models/test'):
+    def handler(self, url='https://hf-mirror.com/api/models/test', **kwargs):
         found={}; opener=Mock(); opener.open.return_value=Reply(b'{}',url)
         def build(*handlers):
             found['redirect']=next(h for h in handlers if isinstance(h,HTTPRedirectHandler))
             found['tls']=next(h for h in handlers if isinstance(h,HTTPSHandler))
             return opener
-        with patch('local_agent.model_sources.urllib.request.build_opener',side_effect=build):open_https(url)
+        with patch('local_agent.model_sources.urllib.request.build_opener',side_effect=build):open_https(url, **kwargs)
         return found, opener.open.call_args.args[0]
     def test_no_token_or_cookie_and_tls_verified(self):
         with patch.dict(os.environ,{'HF_TOKEN':'fake-private-token','HUGGING_FACE_HUB_TOKEN':'secret'}):h,req=self.handler()
@@ -138,6 +138,14 @@ class NetworkPolicyTests(unittest.TestCase):
         for host in ('huggingface.co','modelscope.cn'):
             h,req=self.handler('https://'+host+'/file')
             with self.assertRaises(ValueError):h['redirect'].redirect_request(req,None,302,'',{},'https://hf-mirror.com/file')
+    def test_range_header_is_restricted_to_modelscope_and_keeps_redirect_policy(self):
+        h, req = self.handler('https://modelscope.cn/file', range_start=123)
+        self.assertEqual(req.get_header('Range'), 'bytes=123-')
+        self.assertEqual(req.get_header('Accept-encoding'), 'identity')
+        with self.assertRaises(ValueError):h['redirect'].redirect_request(req,None,302,'',{},'https://hf-mirror.com/file')
+        for url, value in (('https://modelscope.cn/file', 0), ('https://modelscope.cn/file', True), ('https://huggingface.co/file', 123)):
+            with self.subTest(url=url, value=value), self.assertRaises(ValueError):self.handler(url,range_start=value)
+
     def test_unreviewed_initial_mirror_subdomain_rejected(self):
         with self.assertRaises(ValueError):open_https('https://evil.hf-mirror.com/api/test')
 
