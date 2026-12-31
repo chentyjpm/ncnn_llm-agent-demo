@@ -44,6 +44,14 @@ class NcnnCoreWorkflowTests(unittest.TestCase):
                     self.assertTrue(any('--no-tests=error' in run and re.fullmatch(run[run.index('-R') + 1], target)
                                         for run in runs))
 
+    def test_vulkan_attention_suite_has_bounded_job_and_test_timeouts(self):
+        workflow = (ROOT / '.github/workflows/ncnn-core.yml').read_text(encoding='utf-8')
+        vulkan = workflow.split('  vulkan-lavapipe:', 1)[1].split('  arm-fp16-depthwise:', 1)[0]
+        self.assertIn('timeout-minutes: 90', vulkan)
+        upstream = next(line for line in vulkan.splitlines() if 'tee build/ncnn-vulkan/upstream-tests.txt' in line)
+        self.assertIn('--no-tests=error --timeout 600', upstream)
+        self.assertIn('sdpa_kvcache_session', upstream)
+
     def test_depthwise_smoke_is_registered_with_upstream_testutil(self):
         target = 'test_convolutiondepthwise_5x5_smoke'
         self.assertIn(f'add_executable({target} {target}.cpp)', self.cmake)

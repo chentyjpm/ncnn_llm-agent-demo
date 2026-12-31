@@ -82,3 +82,20 @@ class Qwen05Tests(unittest.TestCase):
         events = [{'event': 'tool_result', 'tool': t, 'arguments': {'path': 'proof.txt'},
                    'result': {'ok': True, 'result': {'content': 'value'}}} for t in ['files.write', 'files.read']]
         self.assertTrue(all(agent_checks({'ok': True}, events, ws, 'proof.txt', 'value').values()))
+
+    def test_single_character_copy_error_is_not_a_pass(self):
+        ws = Workspace(self.path / 'ws')
+        expected, incorrect = 'NCNN_CPU_bb67676b', 'NCNN_CPU_bb6767b'
+        ws.write('proof.txt', incorrect)
+        events = [
+            {'event': 'tool_result', 'tool': 'files.write',
+             'arguments': {'path': 'proof.txt', 'content': incorrect},
+             'result': {'ok': True, 'result': {'bytes': len(incorrect)}}},
+            {'event': 'tool_result', 'tool': 'files.read',
+             'arguments': {'path': 'proof.txt'},
+             'result': {'ok': True, 'result': {'content': incorrect}}},
+        ]
+        checks = agent_checks({'ok': True}, events, ws, 'proof.txt', expected)
+        self.assertFalse(checks['model_requested_read'])
+        self.assertFalse(checks['actual_file_content'])
+        self.assertFalse(all(checks.values()))

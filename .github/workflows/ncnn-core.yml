@@ -142,7 +142,9 @@ jobs:
     # Software Vulkan executes the actual shader/command paths. It does not
     # establish physical GPU performance, RISC-V or model-inference coverage.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The software Vulkan attention/cache suite exceeded the former 45-minute
+    # job budget after all strict probes passed. Retain per-test timeouts.
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
