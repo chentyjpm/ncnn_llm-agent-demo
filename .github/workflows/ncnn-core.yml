@@ -142,9 +142,9 @@ jobs:
     # Software Vulkan executes the actual shader/command paths. It does not
     # establish physical GPU performance, RISC-V or model-inference coverage.
     runs-on: ubuntu-24.04
-    # The software Vulkan attention/cache suite exceeded the former 45-minute
-    # job budget after all strict probes passed. Retain per-test timeouts.
-    timeout-minutes: 90
+    # The software Vulkan suite has two exhaustive convolution tests which
+    # need a larger bounded runtime budget; preserve all numerical cases.
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -299,7 +299,12 @@ jobs:
           cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_priorbox
           ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error -R '^test_vulkan_priorbox$' | tee build/ncnn-vulkan/priorbox-restored.txt
       - name: Run upstream PriorBox, Softmax, Conv3D and existing operator regressions
-        run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 600 -R '^test_(layernorm|rmsnorm|groupnorm|instancenorm|unaryop|net|memorydata|convolution_int8_smoke|priorbox|gemm|softmax|swiglu|convolution1d|convolutiondepthwise1d|deconvolution1d|convolution3d|rotaryembed|reduction|permute|sdpa|sdpa_kvcache|sdpa_kvcache_session|sdpa_oom|multiheadattention_kvcache|multiheadattention_kvcache_allocator|multiheadattention_block_quant)$' | tee build/ncnn-vulkan/upstream-tests.txt
+        run: |
+          # Both selections must complete; preserve diagnostics even if the first fails.
+          status=0
+          ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 600 -R '^test_(layernorm|rmsnorm|groupnorm|instancenorm|unaryop|net|memorydata|convolution_int8_smoke|priorbox|gemm|softmax|swiglu|convolution1d|deconvolution1d|rotaryembed|reduction|permute|sdpa|sdpa_kvcache|sdpa_kvcache_session|sdpa_oom|multiheadattention_kvcache|multiheadattention_kvcache_allocator|multiheadattention_block_quant)$' | tee build/ncnn-vulkan/upstream-tests.txt || status=1
+          ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 1800 -R '^test_(convolution3d|convolutiondepthwise1d)$' | tee build/ncnn-vulkan/upstream-long-convolution-tests.txt || status=1
+          exit "$status"
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:

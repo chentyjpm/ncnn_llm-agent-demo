@@ -47,10 +47,27 @@ class NcnnCoreWorkflowTests(unittest.TestCase):
     def test_vulkan_attention_suite_has_bounded_job_and_test_timeouts(self):
         workflow = (ROOT / '.github/workflows/ncnn-core.yml').read_text(encoding='utf-8')
         vulkan = workflow.split('  vulkan-lavapipe:', 1)[1].split('  arm-fp16-depthwise:', 1)[0]
-        self.assertIn('timeout-minutes: 90', vulkan)
+        self.assertIn('timeout-minutes: 120', vulkan)
         upstream = next(line for line in vulkan.splitlines() if 'tee build/ncnn-vulkan/upstream-tests.txt' in line)
+        long = next(line for line in vulkan.splitlines() if 'tee build/ncnn-vulkan/upstream-long-convolution-tests.txt' in line)
         self.assertIn('--no-tests=error --timeout 600', upstream)
-        self.assertIn('sdpa_kvcache_session', upstream)
+        self.assertIn('--no-tests=error --timeout 1800', long)
+        self.assertIn('|| status=1', upstream)
+        self.assertIn('|| status=1', long)
+        self.assertIn('exit "$status"', vulkan)
+        normal_pattern = re.compile(shlex.split(upstream)[shlex.split(upstream).index('-R') + 1])
+        long_pattern = re.compile(shlex.split(long)[shlex.split(long).index('-R') + 1])
+        ordinary = ('layernorm', 'rmsnorm', 'groupnorm', 'instancenorm', 'unaryop', 'net',
+                    'memorydata', 'convolution_int8_smoke', 'priorbox', 'gemm', 'softmax',
+                    'swiglu', 'convolution1d', 'deconvolution1d', 'rotaryembed', 'reduction',
+                    'permute', 'sdpa', 'sdpa_kvcache', 'sdpa_kvcache_session', 'sdpa_oom',
+                    'multiheadattention_kvcache', 'multiheadattention_kvcache_allocator',
+                    'multiheadattention_block_quant')
+        heavy = ('convolution3d', 'convolutiondepthwise1d')
+        for name in ordinary + heavy:
+            target = 'test_' + name
+            self.assertEqual(bool(normal_pattern.fullmatch(target)), name in ordinary)
+            self.assertEqual(bool(long_pattern.fullmatch(target)), name in heavy)
 
     def test_depthwise_smoke_is_registered_with_upstream_testutil(self):
         target = 'test_convolutiondepthwise_5x5_smoke'

@@ -108,6 +108,14 @@ references, option variants and permissive GPU skips, so a pass does not prove
 an INT8 cooperative-matrix path ran. The exhaustive `test_convolution_3a` remains
 in the CPU matrix only. Each new companion has a 600-second test timeout.
 
+The software Vulkan CI runs all 26 selected upstream regressions. The 24 ordinary
+targets keep the 600-second per-test limit, while the unchanged exhaustive
+Convolution3D and depthwise-1D tests have their own 1800-second limit after
+observed 600-second timeouts on software Vulkan. Both CTest selections must
+pass, with separate logs and an overall 120-minute job limit. Timeouts remain
+failures; this changes the runner budget, not the numerical reference,
+operator cases, or required strict Vulkan tests.
+
 ## Strict Interp coordinate companion
 
 `test_vulkan_interp_coordinates` adds **76 directly submitted cases**, requiring
