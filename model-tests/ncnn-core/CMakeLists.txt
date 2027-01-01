@@ -86,7 +86,7 @@ set_tests_properties(test_reduction_fp32_accum_reference PROPERTIES TIMEOUT 120)
 if(AGENT_NCNN_VULKAN_TESTS)
     # Upstream helpers permit GPU skips. The strict companions instead require
     # a device, valid pipelines and submitted compute/copy work.
-    foreach(strict_test test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage test_vulkan_interp_coordinates test_vulkan_priorbox test_vulkan_stability)
+    foreach(strict_test test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage test_vulkan_interp_coordinates test_vulkan_priorbox test_vulkan_stability test_vulkan_normalize_fp16)
         add_executable(${strict_test} ${strict_test}.cpp)
         target_include_directories(${strict_test} PRIVATE
             "${AGENT_NCNN_SOURCE_DIR}/tests"
@@ -101,6 +101,13 @@ endif()
 # No skip/fallback: execute the changed ARMv8.2 FP16 pack8 kernel directly.
 option(AGENT_NCNN_ARM_FP16_TESTS "Require direct ARM FP16 depthwise regression" OFF)
 if(AGENT_NCNN_ARM_FP16_TESTS)
+    add_executable(test_arm_fp16_instancenorm test_arm_fp16_instancenorm.cpp)
+    target_include_directories(test_arm_fp16_instancenorm PRIVATE
+        "${AGENT_NCNN_SOURCE_DIR}/src/layer"
+        "${AGENT_NCNN_SOURCE_DIR}/src/layer/arm")
+    target_link_libraries(test_arm_fp16_instancenorm PRIVATE ncnn)
+    add_test(NAME test_arm_fp16_instancenorm COMMAND test_arm_fp16_instancenorm)
+    set_tests_properties(test_arm_fp16_instancenorm PROPERTIES TIMEOUT 120)
     add_executable(test_arm_fp16_depthwise test_arm_fp16_depthwise.cpp)
     target_include_directories(test_arm_fp16_depthwise PRIVATE "${AGENT_NCNN_SOURCE_DIR}/src/layer/arm")
     target_link_libraries(test_arm_fp16_depthwise PRIVATE ncnn)

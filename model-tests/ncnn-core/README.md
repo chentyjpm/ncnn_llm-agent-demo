@@ -154,3 +154,8 @@ numerical failure (exit 2 plus `NUMERICAL_MISMATCH`) and restored-code success.
 Missing ARM/FP16 capability is failure rather than skip. This establishes only
 the executed operator's numerical behavior, not physical RISC-V, GPU, Android
 runtime compatibility, or a trained model's accuracy/performance.
+
+
+### FP16 normalization overflow (2027-01-01 ncnn candidate)
+- CPU matrix builds and runs upstream Normalize; the ARM job runs upstream InstanceNorm plus a direct InstanceNorm_arm probe (108 cases; native ARMv8.2 FP16, pack1/4/8, constant large values, small variance, tail lengths and a distant outlier; affine on/off). No silent unsupported-device skip in the independent probe.
+- Software Vulkan runs upstream Normalize and a direct Normalize_vulkan probe (54 mandatory binary16 storage/arithmetic cases: pack1/4, all reduction axis configurations, three epsilon modes, large squared sums, small values and zeros). Explicit host packing, actual compute dispatch count, submitted raw readback and FP64 reference; requires working FP16-capable lavapipe. These are operator regressions, not evidence of physical GPU or trained-model performance.
