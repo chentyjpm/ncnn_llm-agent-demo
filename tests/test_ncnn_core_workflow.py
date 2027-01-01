@@ -57,7 +57,7 @@ class NcnnCoreWorkflowTests(unittest.TestCase):
         self.assertIn('exit "$status"', vulkan)
         normal_pattern = re.compile(shlex.split(upstream)[shlex.split(upstream).index('-R') + 1])
         long_pattern = re.compile(shlex.split(long)[shlex.split(long).index('-R') + 1])
-        ordinary = ('layernorm', 'rmsnorm', 'groupnorm', 'instancenorm', 'unaryop', 'net',
+        ordinary = ('layernorm', 'rmsnorm', 'groupnorm', 'instancenorm', 'normalize', 'unaryop', 'net',
                     'memorydata', 'convolution_int8_smoke', 'priorbox', 'gemm', 'softmax',
                     'swiglu', 'convolution1d', 'deconvolution1d', 'rotaryembed', 'reduction',
                     'permute', 'sdpa', 'sdpa_kvcache', 'sdpa_kvcache_session', 'sdpa_oom',
@@ -142,6 +142,33 @@ class NcnnCoreWorkflowTests(unittest.TestCase):
         self.assertIn('test "$result" = 2', vulkan)
         self.assertIn('git -C .ci-src/ncnn diff --exit-code', vulkan)
         self.assertIn('interp-restored.txt', vulkan)
+
+    def test_fp16_normalization_regressions_are_mandatory(self):
+        workflow = (ROOT / '.github/workflows/ncnn-core.yml').read_text(encoding='utf-8')
+        for directory, targets in {
+            'ncnn-core': ('test_normalize',),
+            'ncnn-vulkan': ('test_normalize', 'test_vulkan_normalize_fp16'),
+            'ncnn-arm': ('test_instancenorm', 'test_arm_fp16_instancenorm'),
+        }.items():
+            builds = [shlex.split(line.strip().removeprefix('run: '))
+                      for line in workflow.splitlines()
+                      if f'cmake --build build/{directory} ' in line and '--target' in line]
+            runs = [shlex.split(line.strip().removeprefix('run: '))
+                    for line in workflow.splitlines()
+                    if f'ctest --test-dir build/{directory} ' in line and '-R' in line]
+            for target in targets:
+                with self.subTest(directory=directory, target=target):
+                    self.assertTrue(any(target in build[build.index('--target') + 1:] for build in builds))
+                    self.assertTrue(any('--no-tests=error' in run and re.fullmatch(run[run.index('-R') + 1], target)
+                                        for run in runs))
+        arm = (ROOT / 'model-tests/ncnn-core/test_arm_fp16_instancenorm.cpp').read_text()
+        gpu = (ROOT / 'model-tests/ncnn-core/test_vulkan_normalize_fp16.cpp').read_text()
+        for check in ('cpu_support_arm_asimdhp()', 'ncnn::InstanceNorm_arm', 'op.forward_inplace(half', 'NUMERICAL_MISMATCH'):
+            self.assertIn(check, arm)
+        for check in ('support_fp16_arithmetic()', 'ncnn::Normalize_vulkan', 'dispatches != required',
+                      'cmd.submit_and_wait()', 'NUMERICAL_MISMATCH', 'std::isfinite'):
+            self.assertIn(check, gpu)
+        self.assertIn('test_vulkan_normalize_fp16; do', workflow)
 
     def test_bf16_and_architecture_scope_are_explicit(self):
         self.assertIn('set(NCNN_BF16 ON CACHE BOOL "" FORCE)', self.cmake)
