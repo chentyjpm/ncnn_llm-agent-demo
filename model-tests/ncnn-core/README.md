@@ -159,3 +159,20 @@ runtime compatibility, or a trained model's accuracy/performance.
 ### FP16 normalization overflow (2027-01-01 ncnn candidate)
 - CPU matrix builds and runs upstream Normalize; the ARM job runs upstream InstanceNorm plus a direct InstanceNorm_arm probe (108 cases; native ARMv8.2 FP16, pack1/4/8, constant large values, small variance, tail lengths and a distant outlier; affine on/off). No silent unsupported-device skip in the independent probe.
 - Software Vulkan runs upstream Normalize and a direct Normalize_vulkan probe (54 mandatory binary16 storage/arithmetic cases: pack1/4, all reduction axis configurations, three epsilon modes, large squared sums, small values and zeros). Explicit host packing, actual compute dispatch count, submitted raw readback and FP64 reference; requires working FP16-capable lavapipe. These are operator regressions, not evidence of physical GPU or trained-model performance.
+
+## BinaryOp floor-mod (17 / 18)
+
+The 2027-01-02 pinned upstream floor-mod fix changes the sign rule from
+IEEE nearest-integer remainder to Python/PyTorch floor modulus. Existing
+opcodes are unchanged; the separate FMOD operations remain unchanged.
+Build and run upstream `test_binaryop` on baseline CPU, runtime-dispatched
+x86, ARM and software Vulkan. The independent companion requires 16 unpacked
+generic/selected CPU cases with signed exact values, scalar in-place and
+broadcasting, including a width of 29 for vector tails.
+The strict Vulkan build requires 32 direct cases, including pack1/pack4,
+same-shape, two broadcast shapes and scalar, FP32 and native FP16 storage
+and arithmetic. The reference uses double-precision `a - floor(a/b)*b`,
+not either runtime backend. Lack of a working Vulkan device must fail.
+This tests runtime arithmetic, not the separate PNNX conversion changes or
+physical GPU speed. The project consumes preconverted/native models; its
+actual text model and installer tests are also required for this pin.

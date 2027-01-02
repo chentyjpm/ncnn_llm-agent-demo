@@ -14,6 +14,32 @@ class NcnnCoreWorkflowTests(unittest.TestCase):
         self.cpu = workflow.split('  core:', 1)[1].split('  vulkan-lavapipe:', 1)[0]
         self.cmake = (ROOT / 'model-tests/ncnn-core/CMakeLists.txt').read_text(encoding='utf-8')
 
+    def test_floor_mod_is_required_on_cpu_arm_dispatch_and_vulkan(self):
+        workflow = (ROOT / '.github/workflows/ncnn-core.yml').read_text()
+        for directory, targets in {
+            'ncnn-core': ('test_binaryop', 'test_binaryop_floor_mod'),
+            'ncnn-x86-dispatch': ('test_binaryop',),
+            'ncnn-arm': ('test_binaryop', 'test_binaryop_floor_mod'),
+            'ncnn-vulkan': ('test_binaryop', 'test_vulkan_binaryop_floor_mod'),
+        }.items():
+            builds = [shlex.split(line.strip().removeprefix('run: '))
+                      for line in workflow.splitlines()
+                      if f'cmake --build build/{directory} ' in line and '--target' in line]
+            runs = [shlex.split(line.strip().removeprefix('run: '))
+                    for line in workflow.splitlines()
+                    if f'ctest --test-dir build/{directory} ' in line and '-R' in line]
+            for target in targets:
+                with self.subTest(directory=directory, target=target):
+                    self.assertTrue(any(target in build[build.index('--target') + 1:] for build in builds))
+                    self.assertTrue(any('--no-tests=error' in run and re.fullmatch(run[run.index('-R') + 1], target)
+                                        for run in runs))
+        source = (ROOT / 'model-tests/ncnn-core/test_binaryop_floor_mod.cpp').read_text()
+        self.assertIn('std::floor(lhs / rhs)', source)
+        self.assertIn('pending_dispatch_total()', source)
+        self.assertIn('cmd.submit_and_wait()', source)
+        self.assertIn('NUMERICAL_MISMATCH', source)
+        self.assertIn('test_vulkan_binaryop_floor_mod test_vulkan_normalize_fp16; do', workflow)
+
     def test_changed_operator_targets_are_built_and_selected(self):
         build = next(line.strip()[5:] for line in self.cpu.splitlines()
                      if line.strip().startswith('run: cmake --build'))

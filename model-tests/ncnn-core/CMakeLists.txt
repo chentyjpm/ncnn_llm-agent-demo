@@ -83,7 +83,21 @@ target_link_libraries(test_reduction_fp32_accum_reference PRIVATE ncnn)
 add_test(NAME test_reduction_fp32_accum_reference COMMAND test_reduction_fp32_accum_reference)
 set_tests_properties(test_reduction_fp32_accum_reference PROPERTIES TIMEOUT 120)
 
+# Independent floor-mod oracle for operations 17/18 (CPU and strict Vulkan).
+add_executable(test_binaryop_floor_mod test_binaryop_floor_mod.cpp)
+target_include_directories(test_binaryop_floor_mod PRIVATE "${AGENT_NCNN_SOURCE_DIR}/src/layer")
+target_link_libraries(test_binaryop_floor_mod PRIVATE ncnn)
+add_test(NAME test_binaryop_floor_mod COMMAND test_binaryop_floor_mod)
+set_tests_properties(test_binaryop_floor_mod PROPERTIES TIMEOUT 120)
+
 if(AGENT_NCNN_VULKAN_TESTS)
+    add_executable(test_vulkan_binaryop_floor_mod test_binaryop_floor_mod.cpp)
+    target_compile_definitions(test_vulkan_binaryop_floor_mod PRIVATE AGENT_REMAINDER_VULKAN=1)
+    target_include_directories(test_vulkan_binaryop_floor_mod PRIVATE
+        "${AGENT_NCNN_SOURCE_DIR}/src/layer" "${AGENT_NCNN_SOURCE_DIR}/src/layer/vulkan")
+    target_link_libraries(test_vulkan_binaryop_floor_mod PRIVATE ncnn)
+    add_test(NAME test_vulkan_binaryop_floor_mod COMMAND test_vulkan_binaryop_floor_mod)
+    set_tests_properties(test_vulkan_binaryop_floor_mod PROPERTIES TIMEOUT 300)
     # Upstream helpers permit GPU skips. The strict companions instead require
     # a device, valid pipelines and submitted compute/copy work.
     foreach(strict_test test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage test_vulkan_interp_coordinates test_vulkan_priorbox test_vulkan_stability test_vulkan_normalize_fp16)
