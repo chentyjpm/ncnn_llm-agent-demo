@@ -49,15 +49,15 @@ jobs:
       - name: Check direct FP32 and BF16 Softplus ISA paths
         run: python3 model-tests/ncnn-core/run_x86_softplus.py --source .ci-src/ncnn --build-dir build/ncnn-core/softplus-isa --cxx ${{ matrix.cxx }} --require scalar,sse2,avx,avx-fma,avx2 --expect-revision ${{ steps.pins.outputs.ncnn }}
       - name: Compile CPU, layout, norm, ReLU, Sigmoid, TanH, ELU, Swish, HardSigmoid, HardSwish, SELU, ShuffleChannel and convolution tests
-        run: cmake --build build/ncnn-core --parallel 2 --target test_net_custom_allocator test_net_storage_featmask test_padding_int8_negative test_padding test_reduction_fp32_accum_reference test_reduction_logsumexp test_reduction test_cumulativesum test_absval test_bnll test_dropout test_erf test_exp test_gelu test_log test_mish test_power test_shrink test_softplus test_swiglu test_threshold test_cpu test_convolution_int8_smoke test_convolution_3a test_convolution_oom test_net test_layernorm test_rmsnorm test_groupnorm test_interp test_pooling test_instancenorm test_normalize test_unaryop test_relu test_sigmoid test_tanh test_elu test_celu test_gridsample test_swish test_hardsigmoid test_hardswish test_selu test_shufflechannel test_convolutiondepthwise_5x5_smoke test_packing test_convolutiondepthwise_int8_smoke test_permute test_permute_packing test_sdpa test_sdpa_kvcache test_sdpa_kvcache_session test_sdpa_oom test_multiheadattention_kvcache test_multiheadattention_kvcache_allocator test_multiheadattention_block_quant
+        run: cmake --build build/ncnn-core --parallel 2 --target test_binaryop test_binaryop_floor_mod test_net_custom_allocator test_net_storage_featmask test_padding_int8_negative test_padding test_reduction_fp32_accum_reference test_reduction_logsumexp test_reduction test_cumulativesum test_absval test_bnll test_dropout test_erf test_exp test_gelu test_log test_mish test_power test_shrink test_softplus test_swiglu test_threshold test_cpu test_convolution_int8_smoke test_convolution_3a test_convolution_oom test_net test_layernorm test_rmsnorm test_groupnorm test_interp test_pooling test_instancenorm test_normalize test_unaryop test_relu test_sigmoid test_tanh test_elu test_celu test_gridsample test_swish test_hardsigmoid test_hardswish test_selu test_shufflechannel test_convolutiondepthwise_5x5_smoke test_packing test_convolutiondepthwise_int8_smoke test_permute test_permute_packing test_sdpa test_sdpa_kvcache test_sdpa_kvcache_session test_sdpa_oom test_multiheadattention_kvcache test_multiheadattention_kvcache_allocator test_multiheadattention_block_quant
       - name: Run CPU regressions including BF16 storage packing
-        run: ctest --test-dir build/ncnn-core --output-on-failure --no-tests=error --timeout 300 -R '^test_(net_custom_allocator|net_storage_featmask|padding_int8_negative|padding|reduction_fp32_accum_reference|reduction_logsumexp|reduction|cumulativesum|absval|bnll|dropout|erf|exp|gelu|log|mish|power|shrink|softplus|swiglu|threshold|cpu|convolution_int8_smoke|convolution_3a|convolution_oom|net|layernorm|rmsnorm|groupnorm|interp|pooling|instancenorm|normalize|unaryop|relu|sigmoid|tanh|elu|celu|gridsample|swish|hardsigmoid|hardswish|selu|shufflechannel|convolutiondepthwise_5x5_smoke|packing|convolutiondepthwise_int8_smoke|permute|permute_packing|sdpa|sdpa_kvcache|sdpa_kvcache_session|sdpa_oom|multiheadattention_kvcache|multiheadattention_kvcache_allocator|multiheadattention_block_quant)$'
+        run: ctest --test-dir build/ncnn-core --output-on-failure --no-tests=error --timeout 300 -R '^test_(binaryop|binaryop_floor_mod|net_custom_allocator|net_storage_featmask|padding_int8_negative|padding|reduction_fp32_accum_reference|reduction_logsumexp|reduction|cumulativesum|absval|bnll|dropout|erf|exp|gelu|log|mish|power|shrink|softplus|swiglu|threshold|cpu|convolution_int8_smoke|convolution_3a|convolution_oom|net|layernorm|rmsnorm|groupnorm|interp|pooling|instancenorm|normalize|unaryop|relu|sigmoid|tanh|elu|celu|gridsample|swish|hardsigmoid|hardswish|selu|shufflechannel|convolutiondepthwise_5x5_smoke|packing|convolutiondepthwise_int8_smoke|permute|permute_packing|sdpa|sdpa_kvcache|sdpa_kvcache_session|sdpa_oom|multiheadattention_kvcache|multiheadattention_kvcache_allocator|multiheadattention_block_quant)$'
       - name: Exercise x86 runtime dispatch including Permute and quantized GEMM
         if: matrix.cc == 'gcc' && matrix.openmp == 'OFF'
         run: |
           cmake -S .ci-src/ncnn -B build/ncnn-x86-dispatch -DCMAKE_BUILD_TYPE=Release -DNCNN_BUILD_TESTS=ON -DNCNN_BUILD_TOOLS=OFF -DNCNN_BUILD_EXAMPLES=OFF -DNCNN_BUILD_BENCHMARK=OFF -DNCNN_VULKAN=OFF -DNCNN_RUNTIME_CPU=ON -DNCNN_OPENMP=OFF -DNCNN_INT8=ON -DNCNN_BF16=ON
-          cmake --build build/ncnn-x86-dispatch --parallel 2 --target test_gemm_block_quant test_gemm_nt_int8 test_convolution_3a test_innerproduct test_cast test_mat_pixel_drawing test_permute test_permute_packing test_sdpa test_sdpa_kvcache test_sdpa_kvcache_session test_sdpa_oom test_multiheadattention_kvcache test_multiheadattention_kvcache_allocator test_multiheadattention_block_quant
-          ctest --test-dir build/ncnn-x86-dispatch --output-on-failure --no-tests=error --timeout 300 -R '^test_(gemm_block_quant|gemm_nt_int8|convolution_3a|innerproduct|cast|mat_pixel_drawing|permute|permute_packing|sdpa|sdpa_kvcache|sdpa_kvcache_session|sdpa_oom|multiheadattention_kvcache|multiheadattention_kvcache_allocator|multiheadattention_block_quant)$'
+          cmake --build build/ncnn-x86-dispatch --parallel 2 --target test_binaryop test_gemm_block_quant test_gemm_nt_int8 test_convolution_3a test_innerproduct test_cast test_mat_pixel_drawing test_permute test_permute_packing test_sdpa test_sdpa_kvcache test_sdpa_kvcache_session test_sdpa_oom test_multiheadattention_kvcache test_multiheadattention_kvcache_allocator test_multiheadattention_block_quant
+          ctest --test-dir build/ncnn-x86-dispatch --output-on-failure --no-tests=error --timeout 300 -R '^test_(binaryop|gemm_block_quant|gemm_nt_int8|convolution_3a|innerproduct|cast|mat_pixel_drawing|permute|permute_packing|sdpa|sdpa_kvcache|sdpa_kvcache_session|sdpa_oom|multiheadattention_kvcache|multiheadattention_kvcache_allocator|multiheadattention_block_quant)$'
       - name: Prove LogSumExp companion detects previous CPU implementation
         if: matrix.cc == 'gcc' && matrix.openmp == 'ON'
         run: |
@@ -187,12 +187,12 @@ jobs:
           git -C .ci-src/ncnn submodule status > build/ncnn-vulkan/submodules.txt
           cmake -S model-tests/ncnn-core -B build/ncnn-vulkan -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DAGENT_NCNN_SOURCE_DIR="$PWD/.ci-src/ncnn" -DAGENT_NCNN_VULKAN_TESTS=ON -DNCNN_SIMPLEVK=ON -DNCNN_SYSTEM_GLSLANG=OFF -DNCNN_OPENMP=OFF -DNCNN_SIMPLEOMP=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
       - name: Compile strict Vulkan and upstream operator regressions
-        run: cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage test_vulkan_interp_coordinates test_vulkan_priorbox test_vulkan_stability test_vulkan_normalize_fp16 test_normalize test_priorbox test_gemm test_softmax test_swiglu test_convolution1d test_convolutiondepthwise1d test_deconvolution1d test_convolution3d test_rotaryembed test_reduction test_convolution_int8_smoke test_memorydata test_layernorm test_rmsnorm test_groupnorm test_instancenorm test_unaryop test_net test_permute test_sdpa test_sdpa_kvcache test_sdpa_kvcache_session test_sdpa_oom test_multiheadattention_kvcache test_multiheadattention_kvcache_allocator test_multiheadattention_block_quant
+        run: cmake --build build/ncnn-vulkan --parallel 2 --target test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage test_vulkan_interp_coordinates test_vulkan_binaryop_floor_mod test_binaryop test_vulkan_priorbox test_vulkan_stability test_vulkan_normalize_fp16 test_normalize test_priorbox test_gemm test_softmax test_swiglu test_convolution1d test_convolutiondepthwise1d test_deconvolution1d test_convolution3d test_rotaryembed test_reduction test_convolution_int8_smoke test_memorydata test_layernorm test_rmsnorm test_groupnorm test_instancenorm test_unaryop test_net test_permute test_sdpa test_sdpa_kvcache test_sdpa_kvcache_session test_sdpa_oom test_multiheadattention_kvcache test_multiheadattention_kvcache_allocator test_multiheadattention_block_quant
       - name: Require INT8 StorageBuffer SPIR-V compilation
         run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 120 -R '^test_vulkan_int8_storage$'
       - name: Verify a missing Vulkan device fails instead of skipping
         run: |
-          for target in test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage test_vulkan_interp_coordinates test_vulkan_priorbox test_vulkan_stability test_vulkan_normalize_fp16; do
+          for target in test_vulkan_required test_vulkan_matrix_required test_vulkan_int8_storage test_vulkan_interp_coordinates test_vulkan_priorbox test_vulkan_stability test_vulkan_binaryop_floor_mod test_vulkan_normalize_fp16; do
             if VK_DRIVER_FILES="$PWD/no-such-icd.json" VK_ICD_FILENAMES="$PWD/no-such-icd.json" "build/ncnn-vulkan/$target" > "build/ncnn-vulkan/no-device-$target.txt" 2>&1; then
               echo "ERROR: $target no-device regression unexpectedly passed"
               exit 1
@@ -200,6 +200,8 @@ jobs:
             cat "build/ncnn-vulkan/no-device-$target.txt"
             grep -F 'a working Vulkan device is required' "build/ncnn-vulkan/no-device-$target.txt"
           done
+      - name: Require independent Vulkan floor-mod arithmetic
+        run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 300 -R '^test_vulkan_binaryop_floor_mod$' | tee build/ncnn-vulkan/binaryop-floor-mod.txt
       - name: Require Normalize FP16 coefficient and reduction regression
         run: ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 600 -R '^test_vulkan_normalize_fp16$' | tee build/ncnn-vulkan/normalize-fp16.txt
       - name: Require all current strict Vulkan stability and matrix probes
@@ -304,7 +306,7 @@ jobs:
         run: |
           # Both selections must complete; preserve diagnostics even if the first fails.
           status=0
-          ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 600 -R '^test_(layernorm|rmsnorm|groupnorm|instancenorm|normalize|unaryop|net|memorydata|convolution_int8_smoke|priorbox|gemm|softmax|swiglu|convolution1d|deconvolution1d|rotaryembed|reduction|permute|sdpa|sdpa_kvcache|sdpa_kvcache_session|sdpa_oom|multiheadattention_kvcache|multiheadattention_kvcache_allocator|multiheadattention_block_quant)$' | tee build/ncnn-vulkan/upstream-tests.txt || status=1
+          ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 600 -R '^test_(binaryop|layernorm|rmsnorm|groupnorm|instancenorm|normalize|unaryop|net|memorydata|convolution_int8_smoke|priorbox|gemm|softmax|swiglu|convolution1d|deconvolution1d|rotaryembed|reduction|permute|sdpa|sdpa_kvcache|sdpa_kvcache_session|sdpa_oom|multiheadattention_kvcache|multiheadattention_kvcache_allocator|multiheadattention_block_quant)$' | tee build/ncnn-vulkan/upstream-tests.txt || status=1
           ctest --test-dir build/ncnn-vulkan --verbose --no-tests=error --timeout 1800 -R '^test_(convolution3d|convolutiondepthwise1d)$' | tee build/ncnn-vulkan/upstream-long-convolution-tests.txt || status=1
           exit "$status"
       - if: always()
@@ -353,10 +355,12 @@ jobs:
           fi
       - name: Compile and require current kernel numerical regression
         run: |
-          cmake --build build/ncnn-arm --parallel 2 --target test_arm_fp16_depthwise test_arm_fp16_instancenorm test_instancenorm test_cumulativesum test_softmax test_swiglu test_net test_net_custom_allocator test_net_storage_featmask test_padding test_permute test_permute_packing
+          cmake --build build/ncnn-arm --parallel 2 --target test_binaryop test_binaryop_floor_mod test_arm_fp16_depthwise test_arm_fp16_instancenorm test_instancenorm test_cumulativesum test_softmax test_swiglu test_net test_net_custom_allocator test_net_storage_featmask test_padding test_permute test_permute_packing
           ctest --test-dir build/ncnn-arm --verbose --no-tests=error -R '^test_arm_fp16_depthwise$' | tee build/ncnn-arm/current.txt
       - name: Require ARM FP16 InstanceNorm coefficient regression
         run: ctest --test-dir build/ncnn-arm --verbose --no-tests=error --timeout 300 -R '^test_(arm_fp16_instancenorm|instancenorm)$' | tee build/ncnn-arm/instancenorm-fp16.txt
+      - name: Require ARM BinaryOp and independent floor-mod regression
+        run: ctest --test-dir build/ncnn-arm --verbose --no-tests=error --timeout 300 -R '^test_(binaryop|binaryop_floor_mod)$' | tee build/ncnn-arm/binaryop-floor-mod.txt
       - name: Run ARM NEON CumulativeSum axes and tail regressions
         run: ctest --test-dir build/ncnn-arm --verbose --no-tests=error --timeout 300 -R '^test_cumulativesum$' | tee build/ncnn-arm/cumulativesum.txt
       - name: Run ARM Permute layout and packing regressions
